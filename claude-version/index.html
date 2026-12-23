@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hoodwink</title>
+<meta name="claude:search" content="Hoodwink is a multiplayer bluffing trivia party game in the style of Balderdash or Fibbage. Each player writes a convincing fake answer to an obscure but true fact, an AI host rewrites every answer in the same voice and adds its own decoys, then everyone votes for the answer they think is real. Bolder lies score more when they fool people. Card-table green with white answer cards.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bowlby+One&family=Figtree:wght@400;600;800&display=swap">
+<style>
+:root{color-scheme:light dark;--felt:light-dark(#0f4d3b,#0a2c23);--felt2:light-dark(#0b3d2f,#071f19);--on:#f2f7f3;--soft:light-dark(#bcd6ca,#9fbdb0);--card:light-dark(#ffffff,#16261f);--ink:light-dark(#17201b,#ecf2ee);--muted:light-dark(#5a6a62,#9db3a8);--edge:light-dark(#dfe7e2,#2a3d34);--coral:#ff5d3a;--gold:#ffc93c;--plaus:light-dark(#e3ebe6,#2a3d34)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--felt);color:var(--on);font:16px/1.5 Figtree,system-ui,sans-serif;overflow-x:clip;min-height:100vh}
+h1,h2,h3{font-family:"Bowlby One",Impact,sans-serif;font-weight:400;line-height:1.05;margin:0}
+button,input,textarea{font:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;max-width:680px;margin:0 auto}
+.mark{font-family:"Bowlby One",Impact,sans-serif;font-size:22px;letter-spacing:.5px}
+.mark span{color:var(--gold)}
+.pill{background:var(--felt2);border:1px solid rgba(255,255,255,.12);border-radius:999px;padding:4px 12px;font-size:14px;font-weight:600;white-space:nowrap}
+main{max-width:680px;margin:0 auto;padding:0 16px 40px}
+</style>
+<header class="top"><div class="mark">Hood<span>wink</span></div><div class="row" style="gap:8px"><button id="notesBtn" class="pill nbtn" aria-expanded="false" aria-controls="notes">Playtest notes</button><div id="status" class="pill" hidden></div></div></header>
+<style>
+.nbtn{color:var(--on);cursor:pointer;min-height:36px;font:600 14px Figtree,system-ui,sans-serif}
+#notes{max-width:680px;margin:0 auto;padding:0 16px}
+#notes .card{margin-top:4px}
+.nl{list-style:none;margin:10px 0 0;padding:0}.nl li{border-top:1px solid var(--edge);padding:8px 0;font-size:15px}.nl small{display:block;color:var(--muted);font-size:13px}
+</style>
+<section id="notes" hidden></section>
+<style>
+.hero{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:8px 0 20px;text-align:center}
+.hero h1{font-size:clamp(40px,11vw,60px);color:var(--on)}
+.hero h1 em{font-style:normal;color:var(--gold)}
+.hero p{margin:0 auto;max-width:34em;color:var(--soft);font-size:17px}
+.hero svg{width:min(100%,360px);height:auto;margin:0 auto;display:block}
+.card{background:var(--card);color:var(--ink);border-radius:18px;padding:20px;box-shadow:0 10px 30px rgba(0,0,0,.25);margin:14px 0}
+.card h2{font-size:26px;margin-bottom:10px}
+.card h3{font-size:19px;margin-bottom:8px}
+.muted{color:var(--muted)}
+.small{font-size:14px}
+.steps{margin:0;padding-left:1.2em}.steps li{margin:6px 0}
+label{display:block;font-weight:600;margin:0 0 6px}
+input[type=text],textarea{width:100%;font-size:17px;padding:12px 14px;border-radius:12px;border:2px solid var(--edge);background:transparent;color:var(--ink)}
+textarea{resize:vertical;min-height:84px}
+input:focus-visible,textarea:focus-visible,button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:10px 22px;border-radius:14px;border:0;background:var(--coral);color:#fff;font-weight:800;font-size:17px;cursor:pointer}
+.btn[disabled]{opacity:.45;cursor:default}
+.btn.ghost{background:transparent;color:inherit;border:2px solid currentColor;opacity:.85}
+.btn.wide{width:100%}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.gap{height:12px}
+.link{background:none;border:0;color:var(--soft);text-decoration:underline;cursor:pointer;padding:10px 4px;min-height:44px;font-size:14px}
+</style>
+<main id="app"><div class="card"><h2>Shuffling the deck…</h2><p class="muted">Connecting to the game.</p></div></main>
+<style>
+.q{font-size:clamp(20px,5vw,24px);line-height:1.35;font-weight:600}
+.blank{display:inline-block;min-width:4.5em;border-bottom:3px solid var(--coral);color:var(--coral);font-weight:800}
+.rnd{font-size:13px;font-weight:800;letter-spacing:.06em;color:var(--coral);margin-bottom:6px}
+.opts{display:grid;gap:10px}
+.opt{width:100%;text-align:left;padding:14px 16px;border-radius:14px;border:2px solid var(--edge);background:transparent;color:var(--ink);font-size:17px;cursor:pointer;min-height:52px}
+.opt.sel{border-color:var(--coral);background:color-mix(in srgb,var(--coral) 12%,transparent)}
+.opt[disabled]{opacity:.5;cursor:default}
+.opt small{display:block;font-size:13px;color:var(--muted);font-weight:600}
+.roster{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:var(--plaus);font-weight:600;font-size:14px}
+.chip.done{background:color-mix(in srgb,var(--gold) 45%,var(--plaus))}
+.chip b{font-weight:800}
+.hostbar{position:sticky;bottom:0;padding:12px 0 calc(12px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--felt) 30%)}
+.note{border-left:4px solid var(--gold);padding:8px 12px;background:color-mix(in srgb,var(--gold) 12%,transparent);border-radius:8px;margin:10px 0;font-size:15px}
+.msg{color:var(--coral);font-weight:600;min-height:1.4em;margin:8px 0 0;font-size:15px}
+.spin{width:44px;height:44px;border-radius:50%;border:5px solid var(--edge);border-top-color:var(--coral);animation:sp 0.9s linear infinite;margin:10px auto}
+@keyframes sp{to{transform:rotate(360deg)}}
+.res{border:2px solid var(--edge);border-radius:14px;padding:12px 14px;margin:10px 0}
+.res.truth{border-color:#2fa36b;background:color-mix(in srgb,#2fa36b 12%,transparent)}
+.res .t{font-size:17px;font-weight:600}
+.tag{display:inline-block;font-size:12px;font-weight:800;letter-spacing:.04em;padding:2px 8px;border-radius:6px;margin:6px 6px 0 0;background:var(--plaus)}
+.tag.true{background:#2fa36b;color:#fff}.tag.t2{background:var(--gold);color:#2b2200}.tag.t3{background:var(--coral);color:#fff}
+.res .who{font-size:14px;color:var(--muted);margin-top:6px}
+.res .pts{font-weight:800;color:var(--coral)}
+table{width:100%;border-collapse:collapse;font-size:16px}
+td{padding:8px 4px;border-bottom:1px solid var(--edge)}
+td.n{text-align:right;font-weight:800;font-variant-numeric:tabular-nums}
+td.d{text-align:right;color:#2fa36b;font-weight:800;width:3.5em}
+.seg{display:flex;gap:8px}.seg button{flex:1;min-height:44px;border-radius:12px;border:2px solid var(--edge);background:transparent;color:var(--ink);font-weight:800;cursor:pointer}
+.seg button.on{border-color:var(--coral);background:color-mix(in srgb,var(--coral) 14%,transparent)}
+.win{text-align:center}.win h2{font-size:34px}
+.awards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:10px}
+.award{border:2px solid var(--edge);border-radius:14px;padding:10px 12px}.award b{display:block;font-size:13px;color:var(--muted)}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:grid;place-items:center;padding:16px;z-index:9}
+.modal .card{max-width:420px;width:100%}
+footer{max-width:680px;margin:0 auto;padding:0 16px 30px;text-align:center}
+</style>
+<footer id="foot"></footer>
+<script src="facts.js"></script>
+<script src="game.js"></script>
+<script>
+{
+const H = window.Hoodwink, FACTS = window.HOODWINK_FACTS, FBY = {};
+FACTS.forEach(f => { FBY[f.id] = f; });
+const app = document.getElementById("app"), foot = document.getElementById("foot"), statusEl = document.getElementById("status");
+
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  if (props) for (const k in props) {
+    const v = props[k];
+    if (v == null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k === "text") e.textContent = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat()) { if (c == null || c === false) continue; e.append(c instanceof Node ? c : document.createTextNode(String(c))); }
+  return e;
+}
+
+/* ---------- Platform adapter: the only code that knows about Claude ---------- */
+const Plat = {
+  async init() {
+    const c = window.claude;
+    if (!c || !c.use) return {};
+    const [db, user, sample] = await Promise.all([c.use("db"), c.use("user"), c.use("sample")]);
+    let uid = null, name = "";
+    if (user) { try { const me = await user.me(); uid = me.id; name = me.name || ""; } catch (e) {} }
+    return { db, uid, name, sample };
+  },
+  watchDoc(path, cb, err) { return S.db.doc(path).onSnapshot(cb, err); },
+  watchCol(path, cb, err) { return S.db.collection(path).onSnapshot(cb, err); },
+  set(path, data) { return S.db.doc(path).set(data); },
+  get(path) { return S.db.doc(path).get(); },
+  ai(prompt, quick) { return S.sample.json(prompt, { modelTier: quick ? "quick" : "default", cache: false }); },
+};
+
+/* ---------- State ---------- */
+const S = { db: null, uid: null, sample: null, gid: null, G: null, P: {}, ready: false, err: null, stale: false,
+  nick: "", draft: "", editing: false, busy: false, lieMsg: "", rounds: 6, used: [], log: [], histReady: false, confirm: null, unG: null, unP: null, toast: "" };
+
+let queue = Promise.resolve();
+function enqueue(fn) {
+  queue = queue.then(fn).catch(e => { console.error(e); S.toast = e && e.code === "invalid_argument" ? "You can't make moves here. Ask the owner for Contributor access." : "Couldn't save that. Check your connection and try again."; paint(); });
+  return queue;
+}
+
+const me = () => S.P[S.uid];
+const joined = () => !!me();
+const isHost = () => !!(S.G && S.G.hostId === S.uid);
+const nameOf = id => (S.P[id] && S.P[id].name) || "Someone";
+const players = () => Object.keys(S.P).sort((a, b) => (S.P[a].joinedAt || 0) - (S.P[b].joinedAt || 0));
+const fact = () => S.G && FBY[S.G.factId];
+
+function writeGame(patch) {
+  const doc = Object.assign({}, S.G, patch);
+  S.G = doc; paint();
+  const gid = S.gid;
+  return enqueue(() => Plat.set("games/" + gid, doc));
+}
+function savePlayer(patch) {
+  const base = { name: S.nick.trim().slice(0, 20), joinedAt: Date.now(), lieR: 0, lie: "", voteR: 0, vote: "" };
+  const doc = Object.assign(base, me() || {}, patch);
+  S.P = Object.assign({}, S.P, { [S.uid]: doc }); paint();
+  const gid = S.gid;
+  return enqueue(() => Plat.set("games/" + gid + "/players/" + S.uid, doc));
+}
+
+/* ---------- Boot and subscriptions ---------- */
+async function boot() {
+  paint();
+  const r = await Plat.init();
+  S.db = r.db || null; S.uid = r.uid || null; S.sample = r.sample || null;
+  if (!S.nick && r.name) S.nick = r.name.split(" ")[0].slice(0, 20);
+  if (!S.db || !S.uid) { S.err = !S.db ? "nodb" : "noid"; paint(); return; }
+  const t = setTimeout(() => { S.stale = true; paint(); }, 10000);
+  Plat.watchDoc("meta/current", snap => {
+    clearTimeout(t); S.stale = false;
+    const d = snap.exists ? snap.data() : null;
+    const gid = (d && d.gid) || null;
+    if (!snap.exists && snap.metadata.fromCache) return; // wait for the store to confirm
+    if (gid !== S.gid) switchGame(gid);
+    S.ready = true; paint();
+  }, () => { clearTimeout(t); S.err = "db"; paint(); });
+  // Log of questions already played. Questions are single-use while playtesting.
+  Plat.watchDoc("meta/history", snap => {
+    if (snap.metadata.fromCache && !S.histReady) return;
+    const d = snap.exists ? snap.data() : {};
+    S.used = Array.isArray(d.used) ? d.used : []; S.log = Array.isArray(d.log) ? d.log : [];
+    S.histReady = true; paint(true);
+  }, () => {});
+}
+function switchGame(gid) {
+  if (S.unG) S.unG(); if (S.unP) S.unP();
+  S.gid = gid; S.G = null; S.P = {}; S.editing = false; S.draft = ""; S.lieMsg = ""; S.busy = false;
+  if (!gid) return;
+  S.unG = Plat.watchDoc("games/" + gid, snap => { S.G = snap.exists ? snap.data() : null; paint(); }, () => { S.err = "db"; paint(); });
+  S.unP = Plat.watchCol("games/" + gid + "/players", snap => { const P = {}; snap.docs.forEach(d => { P[d.id] = d.data(); }); S.P = P; paint(); }, () => {});
+}
+
+/* ---------- Actions ---------- */
+function needNick() {
+  if (S.nick.trim()) return false;
+  S.toast = "Pick a name first."; paint(); return true;
+}
+async function newGame() {
+  if (needNick()) return;
+  S.confirm = null;
+  const gid = "g" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const doc = { v: 1, hostId: S.uid, createdAt: Date.now(), phase: "lobby", round: 0, totalRounds: S.rounds, order: [], factId: null, options: [], truthers: [], results: null, scores: {}, stats: {}, ai: null };
+  const pdoc = { name: S.nick.trim().slice(0, 20), joinedAt: Date.now(), lieR: 0, lie: "", voteR: 0, vote: "" };
+  enqueue(async () => {
+    await Plat.set("games/" + gid, doc);
+    await Plat.set("games/" + gid + "/players/" + S.uid, pdoc);
+    await Plat.set("meta/current", { gid, at: Date.now() });
+  });
+}
+function join() { if (needNick()) return; savePlayer({ name: S.nick.trim().slice(0, 20), joinedAt: Date.now() }); }
+
+function markUsed(id) {
+  if (!id || S.used.includes(id)) return;
+  S.used = S.used.concat(id);
+  S.log = S.log.concat({ id, at: Date.now(), gid: S.gid });
+  const doc = { used: S.used, log: S.log };
+  enqueue(() => Plat.set("meta/history", doc));
+}
+const freshCount = () => H.freshFacts(FACTS.map(f => f.id), S.used).length;
+function start() {
+  if (!isHost()) return;
+  if (!S.histReady) { S.toast = "Still loading the list of played questions. Try again in a moment."; return paint(); }
+  const order = H.pickFacts(FACTS.map(f => f.id), S.used, S.rounds);
+  if (!order.length) { S.toast = "Every question has been played. Time for new ones!"; return paint(); }
+  markUsed(order[0]);
+  writeGame({ phase: "write", round: 1, totalRounds: order.length, order, factId: order[0], options: [], truthers: [], results: null, scores: {}, stats: {}, ai: null });
+}
+
+function submitLie() {
+  const G = S.G;
+  const text = S.draft.replace(/\s+/g, " ").trim().slice(0, H.RULES.maxLie);
+  if (!text) { S.lieMsg = "Write something first."; return dyn(); }
+  if (!S.G || S.G.phase !== "write") return;
+  S.editing = false; S.lieMsg = ""; S.draft = "";
+  savePlayer({ lieR: G.round, lie: text });
+}
+
+async function shuffle() {
+  if (!isHost() || S.busy) return;
+  S.busy = true;
+  const G = S.G, f = fact(), round = G.round;
+  const lies = players().filter(id => S.P[id].lieR === round && S.P[id].lie).map(id => ({ id, text: S.P[id].lie }));
+  writeGame({ phase: "shuffling" });
+  let ai = null;
+  if (S.sample) {
+    try {
+      const nHouse = H.houseAsk(lies.length);
+      const r = await Plat.ai(H.aiPrompt(f, lies, nHouse, H.styleTargets(lies, nHouse)));
+      if (r && typeof r === "object" && !Array.isArray(r)) ai = r;
+    } catch (e) { console.warn("AI host unavailable", e && e.code); }
+  }
+  S.busy = false;
+  if (!S.G || S.G.round !== round || S.G.phase !== "shuffling") return paint();
+  const { options, truthers } = H.buildOptions(f, lies, ai);
+  writeGame({ phase: "vote", options, truthers, ai: !!ai });
+}
+function vote(oid) { savePlayer({ voteR: S.G.round, vote: oid }); }
+function reveal() {
+  if (!isHost()) return;
+  const G = S.G, votes = {};
+  players().forEach(id => { const p = S.P[id]; if (p.voteR === G.round && p.vote) votes[id] = p.vote; });
+  const r = H.scoreRound(G.options, votes, G.truthers || []);
+  const raw = {}; players().forEach(id => { if (S.P[id].lieR === G.round) raw[id] = S.P[id].lie; });
+  const rec = H.roundRecord(S.gid, G.round, fact(), G.options, r.rows, raw, G.truthers, G.ai);
+  const recPath = "answers/" + S.gid + "-r" + G.round;
+  enqueue(() => Plat.set(recPath, rec));
+  writeGame({ phase: "reveal", results: { round: G.round, rows: r.rows, deltas: r.deltas }, scores: H.mergeScores(G.scores, r.deltas), stats: H.mergeStats(G.stats, r.stats) });
+}
+function next() {
+  if (!isHost()) return;
+  const G = S.G;
+  if (G.round >= G.totalRounds) return writeGame({ phase: "final" });
+  const r = G.round + 1;
+  markUsed(G.order[r - 1]);
+  writeGame({ phase: "write", round: r, factId: G.order[r - 1], options: [], truthers: [], results: null, ai: null });
+}
+function takeOver() { S.confirm = null; writeGame({ hostId: S.uid }); }
+
+/* ---------- Pieces ---------- */
+function prompt(f, fill) {
+  const [a, b] = f.q.split("____");
+  return h("p", { class: "q" }, a, h("span", { class: "blank" }, fill || "\u00a0?\u00a0"), b);
+}
+function qCard(extra) {
+  const G = S.G, f = fact();
+  return h("div", { class: "card" }, h("div", { class: "rnd", text: "ROUND " + G.round + " OF " + G.totalRounds }), prompt(f, extra && extra.fill), extra && extra.after);
+}
+function nameField(id) {
+  return [h("label", { for: id, text: "Your name" }),
+    h("input", { type: "text", id, maxlength: "20", autocomplete: "nickname", value: S.nick, placeholder: "e.g. Sam", oninput: e => { S.nick = e.target.value; } })];
+}
+function rosterBox(role) { return h("div", { class: "roster", "data-role": role }); }
+function hostBar(label, fn, role) {
+  return h("div", { class: "hostbar" }, h("button", { class: "btn wide", "data-role": role || "hostbtn", onclick: fn, text: label }));
+}
+function standings() {
+  const G = S.G, sc = G.scores || {}, d = (G.phase === "reveal" && G.results && G.results.deltas) || {};
+  const ids = players().slice().sort((a, b) => (sc[b] || 0) - (sc[a] || 0));
+  return h("table", null, ids.map(id => h("tr", null, h("td", { text: nameOf(id) + (id === S.uid ? " (you)" : "") }), h("td", { class: "d", text: d[id] ? "+" + d[id] : "" }), h("td", { class: "n", text: String(sc[id] || 0) }))));
+}
+const howTo = () => h("ol", { class: "steps" },
+  h("li", null, "Everyone sees a strange-but-true fact with a word missing."),
+  h("li", null, "Write a fake answer convincing enough to fool your friends."),
+  h("li", null, "The AI host rewrites every answer in the same voice and slips in a few fakes of its own."),
+  h("li", null, "Vote for the real one. Find the truth for 3 points; fool someone for 2, 4 or 6 depending on how outrageous your lie was."),
+  h("li", null, "If your lie turns out to be the real answer, you get the 3 points but sit out the vote."));
+
+/* ---------- Views ---------- */
+function heroArt() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 360 200"); svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "Three answer cards fanned out, one stamped with a question mark");
+  svg.innerHTML = '<g transform="translate(180 190)">' +
+    [-16, 0, 16].map((r, i) => '<g transform="rotate(' + r + ') translate(-62 -175)"><rect width="124" height="164" rx="14" fill="#fff" stroke="#0b3d2f" stroke-width="3"/>' +
+      '<rect x="16" y="26" width="' + [80, 92, 70][i] + '" height="9" rx="4" fill="#cfdad4"/><rect x="16" y="44" width="' + [92, 60, 88][i] + '" height="9" rx="4" fill="#cfdad4"/><rect x="16" y="62" width="' + [56, 84, 64][i] + '" height="9" rx="4" fill="#cfdad4"/>' +
+      (i === 2 ? '<g transform="translate(62 116) rotate(-14)"><circle r="30" fill="none" stroke="#ff5d3a" stroke-width="5"/><text y="13" text-anchor="middle" font-family="Bowlby One,Impact,sans-serif" font-size="38" fill="#ff5d3a">?</text></g>' :
+        '<rect x="16" y="104" width="44" height="9" rx="4" fill="#cfdad4"/>') + '</g>').join("") + '</g>';
+  return svg;
+}
+function vHome() {
+  return [h("section", { class: "hero" }, heroArt(), h("h1", null, "Lie well. ", h("em", null, "Spot the truth.")),
+      h("p", null, "A bluffing game for 1 to 8 players. The AI host rewrites every answer in one voice, so your writing style won't give you away.")),
+    h("div", { class: "card" }, h("h2", { text: "Start a game" }), nameField("nick"), h("div", { class: "gap" }),
+      h("button", { class: "btn wide", onclick: newGame, text: "Host a new game" }),
+      h("p", { class: "muted small", text: "Everyone plays on their own phone. Share this page with friends so they can open it in Claude. They need Contributor access to make moves." })),
+    h("div", { class: "card" }, h("h3", { text: "How to play" }), howTo())];
+}
+function vLobby() {
+  const out = [h("div", { class: "card" }, h("h2", { text: "Lobby" }), h("p", { class: "muted", text: "Players who've joined:" }), rosterBox("lobby"))];
+  if (!joined()) {
+    out.push(h("div", { class: "card" }, nameField("nick"), h("div", { class: "gap" }), h("button", { class: "btn wide", onclick: join, text: "Join the game" })));
+  } else if (isHost()) {
+    out.push(h("div", { class: "card" }, h("h3", { text: "Rounds" }),
+      h("div", { class: "seg" }, [4, 6, 8].map(n => h("button", { class: S.rounds === n ? "on" : "", "aria-pressed": String(S.rounds === n), onclick: () => { S.rounds = n; paint(true); }, text: String(n) }))),
+      h("p", { class: "muted small", text: "Best with 3 to 8 players. With 1 or 2, the house adds more fakes so there's still plenty to choose from." }),
+      h("p", { class: "small", text: !S.histReady ? "Checking which questions you've played…" : freshCount() + " unplayed question" + (freshCount() === 1 ? "" : "s") + " left. Each one is used once only." + (freshCount() < S.rounds && freshCount() > 0 ? " This game will be " + freshCount() + " rounds." : "") })));
+    out.push(hostBar("Start the game", start));
+  } else {
+    out.push(h("div", { class: "card" }, h("p", { text: "You're in. Waiting for " + nameOf(S.G.hostId) + " to start…" })));
+  }
+  out.push(h("div", { class: "card" }, h("h3", { text: "How to play" }), howTo()));
+  return out;
+}
+function vWrite() {
+  const G = S.G, p = me(), done = p && p.lieR === G.round && p.lie;
+  const out = [];
+  if (!joined()) {
+    out.push(qCard());
+    out.push(h("div", { class: "card" }, h("p", { text: "A game is under way. Jump in!" }), nameField("nick"), h("div", { class: "gap" }), h("button", { class: "btn wide", onclick: join, text: "Join the game" })));
+  } else if (!done || S.editing) {
+    const ta = h("textarea", { id: "lie", maxlength: String(H.RULES.maxLie), placeholder: "Your most convincing fake…", oninput: e => { S.draft = e.target.value; } });
+    ta.value = S.draft || (S.editing && p.lie) || "";
+    if (S.editing && !S.draft) S.draft = p.lie;
+    out.push(qCard({ after: [h("label", { for: "lie", text: "Fill the blank with a lie" }), ta,
+      h("p", { class: "msg", "data-role": "liemsg", "aria-live": "polite" }),
+      h("button", { class: "btn wide", "data-role": "submit", onclick: submitLie, text: "Lock in my lie" }),
+      h("p", { class: "muted small", text: "Bold lies score more if they fool people, but they're easier to spot." })] }));
+  } else {
+    out.push(qCard({ after: [h("p", { class: "muted", text: "Your lie is in:" }), h("p", { class: "q", text: "“" + p.lie + "”" }),
+      h("button", { class: "btn ghost", onclick: () => { S.editing = true; S.draft = p.lie; paint(true); }, text: "Change it" })] }));
+  }
+  out.push(h("div", { class: "card" }, h("h3", { text: "Who's written a lie" }), rosterBox("lies")));
+  if (isHost()) out.push(hostBar("Shuffle answers", shuffle));
+  return out;
+}
+function vShuffling() {
+  const out = [qCard(), h("div", { class: "card", style: "text-align:center" }, h("div", { class: "spin" }), h("p", { text: "The house is rewriting every answer in the same voice and slipping in a few fakes of its own…" }))];
+  if (isHost() && !S.busy) out.push(hostBar("Retry shuffle", () => { writeGame({ phase: "write" }).then(shuffle); }));
+  return out;
+}
+function vVote() {
+  const G = S.G, p = me(), mine = p && p.voteR === G.round ? p.vote : null;
+  const out = [qCard()];
+  const truther = (G.truthers || []).includes(S.uid);
+  if (joined() && truther) out.push(h("div", { class: "note", text: "Plot twist: your answer was the real one! You get " + H.RULES.truthPoints + " points and sit out this vote." }));
+  if (G.ai === false) out.push(h("div", { class: "note", text: "The AI host couldn't be reached, so answers appear as written and every lie counts as Bold." }));
+  const opts = G.options.map(o => {
+    const own = o.authors.includes(S.uid);
+    return h("button", { class: "opt" + (mine === o.oid ? " sel" : ""), disabled: own || !joined() || truther || null, "aria-pressed": String(mine === o.oid), onclick: () => vote(o.oid) },
+      o.text, own ? h("small", { text: "Your lie" }) : mine === o.oid ? h("small", { text: "Your pick (tap another to change)" }) : null);
+  });
+  out.push(h("div", { class: "card" }, h("h3", { text: joined() ? "Which one is true?" : "Join next round to vote" }), h("div", { class: "opts" }, opts)));
+  out.push(h("div", { class: "card" }, h("h3", { text: "Who's voted" }), rosterBox("votes")));
+  if (isHost()) out.push(hostBar("Reveal the truth", reveal));
+  return out;
+}
+function vReveal() {
+  const G = S.G, f = fact(), res = G.results || { rows: [] };
+  const rowBy = {}; res.rows.forEach(r => { rowBy[r.oid] = r; });
+  const truth = G.options.find(o => o.kind === "truth");
+  const others = G.options.filter(o => o.kind !== "truth").sort((a, b) => (rowBy[b.oid] ? rowBy[b.oid].voters.length : 0) - (rowBy[a.oid] ? rowBy[a.oid].voters.length : 0));
+  const card = o => {
+    const r = rowBy[o.oid] || { voters: [], points: {} };
+    const tags = [];
+    if (o.kind === "truth") tags.push(h("span", { class: "tag true", text: "THE TRUTH" }));
+    else if (o.kind === "house") tags.push(h("span", { class: "tag", text: "HOUSE LIE" }));
+    else { tags.push(h("span", { class: "tag", text: o.authors.map(nameOf).join(" & ") + "'s lie" })); tags.push(h("span", { class: "tag t" + o.tier, text: H.RULES.tierNames[o.tier] + " ×" + o.tier })); }
+    let who = r.voters.length ? (o.kind === "truth" ? "Found it: " : "Fooled: ") + r.voters.map(nameOf).join(", ") : (o.kind === "truth" ? "Nobody voted for it" : "Fooled nobody");
+    if (o.kind === "truth" && (r.writers || []).length) who = "Wrote the truth by accident: " + r.writers.map(nameOf).join(", ") + " · " + who;
+    const pts = Object.keys(r.points).map(id => nameOf(id) + " +" + r.points[id]).join(", ");
+    return h("div", { class: "res" + (o.kind === "truth" ? " truth" : "") }, h("div", { class: "t", text: o.text }), h("div", null, tags), h("div", { class: "who" }, who, pts ? [" · ", h("span", { class: "pts", text: pts })] : null));
+  };
+  const out = [h("div", { class: "card" }, h("div", { class: "rnd", text: "ROUND " + G.round + " OF " + G.totalRounds }), prompt(f, truth ? truth.text : f.a), h("div", { class: "note", text: f.note }))];
+  out.push(h("div", { class: "card" }, h("h3", { text: "The reveal" }), others.map(card), truth ? card(truth) : null));
+  out.push(h("div", { class: "card" }, h("h3", { text: "Scores" }), standings()));
+  if (isHost()) {
+    const last = G.round >= G.totalRounds;
+    out.push(h("div", { class: "hostbar" }, h("button", { class: "btn wide", onclick: next, text: last ? "See final results" : "Next round" }),
+      last ? null : h("button", { class: "link", onclick: () => writeGame({ phase: "final" }), text: "End the game now" })));
+  }
+  return out;
+}
+function vFinal() {
+  const G = S.G, sc = G.scores || {};
+  const ids = players().slice().sort((a, b) => (sc[b] || 0) - (sc[a] || 0));
+  const top = ids.length ? sc[ids[0]] || 0 : 0;
+  const winners = ids.filter(id => (sc[id] || 0) === top);
+  const aw = H.awards(G.stats || {});
+  const award = (label, a, unit) => h("div", { class: "award" }, h("b", { text: label }), a ? nameOf(a.id) + " · " + a.value + " " + unit + (a.value === 1 ? "" : "s") : "Nobody");
+  return [h("div", { class: "card win" }, heroArt(), h("h2", { text: winners.length > 1 ? "It's a tie!" : nameOf(winners[0]) + " wins!" }), h("p", { class: "muted", text: winners.length > 1 ? winners.map(nameOf).join(" & ") + " share the top spot on " + top + " points." : "With " + top + " points." })),
+    h("div", { class: "card" }, h("h3", { text: "Final scores" }), standings(),
+      h("div", { class: "awards" }, award("Master liar", aw.liar, "player fooled"), award("Sharpest eye", aw.eye, "truth found"), award("Most outrageous", aw.bold, "wild lie believed"))),
+    h("div", { class: "card" }, nameField("nick"), h("div", { class: "gap" }), h("button", { class: "btn wide", onclick: newGame, text: "Play again" }))];
+}
+function vMessage(title, body) { return [h("div", { class: "card" }, h("h2", { text: title }), h("p", { class: "muted", text: body }))]; }
+
+/* ---------- Rendering ---------- */
+let lastKey = "", toastFor = "";
+function viewKey() {
+  const G = S.G, p = me();
+  return [S.err, S.ready, S.stale, S.gid, G && G.phase, G && G.round, G && G.hostId, G && G.ai, G && (G.options || []).length, joined(),
+    p && p.lieR, p && p.lie, p && p.voteR, p && p.vote, S.editing, S.busy, S.rounds, S.confirm, (G && G.truthers || []).join(), S.histReady, S.used.length].join("|");
+}
+function paint(force) {
+  const k = viewKey();
+  if (force || k !== lastKey) { lastKey = k; build(); }
+  dyn();
+}
+function build() {
+  let v;
+  if (S.err === "nodb") v = vMessage("Open this in Claude", "Hoodwink needs to be opened in the Claude app or claude.ai while you're signed in, so players can share a game.");
+  else if (S.err === "noid") v = vMessage("Sign in to play", "Claude couldn't tell who you are on this page. Make sure you're signed in, then reload.");
+  else if (S.err === "db") v = vMessage("Lost the table", "The connection to the game dropped. Reload the page to rejoin.");
+  else if (!S.ready) v = vMessage(S.stale ? "Still connecting…" : "Shuffling the deck…", S.stale ? "The game can't be reached yet. Check your connection; it'll appear as soon as it loads." : "Connecting to the game.");
+  else if (!S.gid || !S.G) v = S.gid && !S.G ? vMessage("Loading the game…", "") : vHome();
+  else v = { lobby: vLobby, write: vWrite, shuffling: vShuffling, vote: vVote, reveal: vReveal, final: vFinal }[S.G.phase]?.() || vHome();
+  const focusId = document.activeElement && document.activeElement.id;
+  app.replaceChildren(...v);
+  if (focusId) { const el = document.getElementById(focusId); if (el) { el.focus(); if (el.setSelectionRange && el.value) el.setSelectionRange(el.value.length, el.value.length); } }
+
+  // Footer and modal
+  const f = [];
+  if (S.G && S.ready && S.G.phase !== "final" && joined()) {
+    if (!isHost()) f.push(h("button", { class: "link", onclick: () => { S.confirm = "host"; paint(); }, text: "Host gone quiet? Take over hosting" }));
+    f.push(h("button", { class: "link", onclick: () => { S.confirm = "new"; paint(); }, text: "Start a fresh game" }));
+  }
+  foot.replaceChildren(...f);
+  if (S.confirm) {
+    const isNew = S.confirm === "new";
+    document.body.append(h("div", { class: "modal", role: "dialog", "aria-modal": "true" }, h("div", { class: "card" },
+      h("h3", { text: isNew ? "Start a fresh game?" : "Take over as host?" }),
+      h("p", { class: "muted", text: isNew ? "This ends the current game for everyone." : "Only do this if the host has left. You'll run the shuffle and reveal buttons from now on." }),
+      h("div", { class: "row" }, h("button", { class: "btn", onclick: isNew ? newGame : takeOver, text: isNew ? "Start fresh" : "Take over" }), h("button", { class: "btn ghost", onclick: () => { S.confirm = null; paint(); }, text: "Cancel" })))));
+  }
+  document.querySelectorAll(".modal").forEach((m, i, all) => { if (!S.confirm || i < all.length - 1) m.remove(); });
+}
+function dyn() {
+  const G = S.G;
+  // status pill
+  if (G && S.ready && G.phase !== "lobby" && joined()) { statusEl.hidden = false; statusEl.textContent = (G.scores && G.scores[S.uid] || 0) + " pts"; } else statusEl.hidden = true;
+  const ids = players();
+  const fill = (role, doneFn, label) => {
+    const box = document.querySelector('[data-role="' + role + '"]'); if (!box) return;
+    box.replaceChildren(...ids.map(id => {
+      const d = doneFn ? doneFn(S.P[id], id) : false;
+      return h("span", { class: "chip" + (d ? " done" : "") }, doneFn ? (d ? "✓ " : "… ") : "", nameOf(id), id === G.hostId ? h("b", { text: " · host" }) : null);
+    }));
+  };
+  fill("lobby", null);
+  if (G) {
+    fill("lies", p => p.lieR === G.round && !!p.lie);
+    fill("votes", (p, id) => (p.voteR === G.round && !!p.vote) || (G.truthers || []).includes(id));
+  }
+  const btn = document.querySelector('[data-role="hostbtn"]');
+  if (btn && G) {
+    if (G.phase === "write") { const n = ids.filter(id => S.P[id].lieR === G.round && S.P[id].lie).length; btn.textContent = n < ids.length ? "Shuffle answers (" + n + " of " + ids.length + " in)" : "Shuffle answers"; btn.disabled = S.busy; }
+    if (G.phase === "vote") { const n = ids.filter(id => (S.P[id].voteR === G.round && S.P[id].vote) || (G.truthers || []).includes(id)).length; btn.textContent = n < ids.length ? "Reveal the truth (" + n + " of " + ids.length + " voted)" : "Reveal the truth"; }
+    if (G.phase === "lobby") { btn.disabled = ids.length < 1; }
+  }
+  const msg = document.querySelector('[data-role="liemsg"]'); if (msg) msg.textContent = S.lieMsg;
+  let toast = document.getElementById("toast");
+  if (S.toast && toastFor !== S.toast) { const t = toastFor = S.toast; setTimeout(() => { if (S.toast === t) { S.toast = ""; toastFor = ""; dyn(); } }, 3500); }
+  if (S.toast) { if (!toast) { toast = h("div", { id: "toast", class: "note", role: "status", style: "position:fixed;left:16px;right:16px;bottom:16px;max-width:640px;margin:0 auto;background:var(--card);color:var(--ink);z-index:10" }); document.body.append(toast); } toast.textContent = S.toast; }
+  else if (toast) toast.remove();
+}
+
+/* ---------- Playtest notes: a shared list Claude reads later ---------- */
+const notesEl = document.getElementById("notes"), notesBtn = document.getElementById("notesBtn");
+const N = { open: false, draft: "", list: [], sub: null, msg: "" };
+function watchNotes() {
+  if (N.sub || !S.db) return;
+  N.sub = Plat.watchCol("notes", snap => { N.list = snap.docs.map(d => d.data()).sort((x, y) => (y.at || 0) - (x.at || 0)).slice(0, 10); listNotes(); }, () => {});
+}
+function saveNote() {
+  const text = N.draft.trim().slice(0, 1000);
+  if (!text) return;
+  if (!S.db || !S.uid) { N.msg = "Notes need the game to be connected first."; return listNotes(); }
+  const G = S.G;
+  const doc = { text, name: S.nick.trim().slice(0, 20), by: S.uid, at: Date.now(), gid: S.gid || null, round: G ? G.round : null, phase: G ? G.phase : null, factId: G ? G.factId || null : null };
+  N.draft = ""; N.msg = "Saved. Thanks!";
+  const ta = document.getElementById("notedraft"); if (ta) ta.value = "";
+  listNotes();
+  enqueue(() => Plat.set("notes/n" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), doc));
+}
+function buildNotes() {
+  notesEl.hidden = !N.open; notesBtn.setAttribute("aria-expanded", String(N.open));
+  if (!N.open) return;
+  watchNotes();
+  const ta = h("textarea", { id: "notedraft", maxlength: "1000", placeholder: "Anything broken, unfair or fun? Saved with the current round.", oninput: e => { N.draft = e.target.value; } });
+  ta.value = N.draft;
+  notesEl.replaceChildren(h("div", { class: "card" }, h("h3", { text: "Notes for Claude" }),
+    h("p", { class: "muted small", text: "Everyone playing can see these notes. Claude reads them when you ask it to improve the game." }),
+    ta, h("div", { class: "gap" }),
+    h("div", { class: "row" }, h("button", { class: "btn", onclick: saveNote, text: "Save note" }), h("button", { class: "btn ghost", onclick: () => { N.open = false; buildNotes(); }, text: "Close" })),
+    h("p", { class: "msg", "data-role": "notemsg", "aria-live": "polite" }),
+    h("ul", { class: "nl", "data-role": "notelist" })));
+  listNotes();
+}
+function listNotes() {
+  const m = notesEl.querySelector('[data-role="notemsg"]'); if (m) m.textContent = N.msg;
+  const ul = notesEl.querySelector('[data-role="notelist"]'); if (!ul) return;
+  ul.replaceChildren(...N.list.map(n => h("li", null, String(n.text || ""), h("small", { text: (n.name || "Someone") + " · " + new Date(n.at || 0).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) + (n.round ? " · round " + n.round : "") }))));
+}
+notesBtn.addEventListener("click", () => { N.open = !N.open; N.msg = ""; buildNotes(); if (N.open) document.getElementById("notedraft")?.focus(); });
+
+/* ---------- Keep typed text across page updates ---------- */
+const hot = window.claude && window.claude.hot;
+if (hot && hot.snapshot) hot.snapshot(() => ({ nick: S.nick, draft: S.draft, note: N.draft, notesOpen: N.open }));
+const restore = d => { if (d && typeof d === "object") { if (typeof d.nick === "string") S.nick = d.nick; if (typeof d.draft === "string") S.draft = d.draft; if (typeof d.note === "string") N.draft = d.note; if (d.notesOpen) { N.open = true; } } };
+if (hot && hot.ready) hot.ready(d => { restore(d); boot().then(buildNotes); }); else { restore(hot && hot.data); boot().then(buildNotes); }
+}
+</script>
+</body>
+</html>

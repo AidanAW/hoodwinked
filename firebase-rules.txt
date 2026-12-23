@@ -1,0 +1,21 @@
+"hoodwink": {
+  "rooms": {
+    "$code": {
+      ".read": "auth != null",
+      "meta": { ".write": "auth != null && !data.exists() && $code.matches(/^[A-Z]{4}$/)" },
+      "players": {
+        "$uid": {
+          ".write": "auth != null && auth.uid === $uid",
+          ".validate": "newData.child('name').isString() && newData.child('name').val().length <= 16 && (!newData.child('lie').exists() || newData.child('lie').val().length <= 60)"
+        }
+      },
+      "game": {
+        ".write": "auth != null && root.child('hoodwink/rooms/' + $code + '/players/' + auth.uid).exists()",
+        ".validate": "newData.child('rev').isNumber() && newData.child('json').isString() && newData.child('json').val().length < 200000"
+      }
+    }
+  },
+  "played": { ".read": true, "$id": { ".write": "auth != null", ".validate": "newData.isNumber()" } },
+  "answers": { ".read": true, "$id": { ".write": "auth != null && !data.exists() && newData.exists()" } },
+  "notes": { ".read": true, ".indexOn": ["at"], "$id": { ".write": "auth != null && !data.exists() && newData.exists()" } }
+},

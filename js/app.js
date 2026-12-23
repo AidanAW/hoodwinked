@@ -1,0 +1,490 @@
+// Hoodwink on phones: rooms, syncing and screens. Rules live in rules.js.
+//
+// Firebase Realtime Database, under hoodwink/:
+//   rooms/CODE/meta            { made, by }
+//   rooms/CODE/game            { rev, json }   the shared game G, written by the host
+//   rooms/CODE/players/UID     each player's own name, lie, vote and too-close flags
+//   played/FACTID              when a question was last played (so new games pick fresh ones)
+//   answers/ID, notes/ID       round log and playtest notes, without names
+(function () {
+const H = window.Hoodwink, FACTS = window.HOODWINK_FACTS, FBY = {};
+FACTS.forEach(f => { FBY[f.id] = f; });
+const ROOT = 'hoodwink/';
+firebase.initializeApp(window.FIREBASE_CONFIG);
+const db = firebase.database();
+
+const $ = id => document.getElementById(id);
+const app = $('app'), foot = $('foot'), statusEl = $('status');
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem('hoodwink.' + k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('hoodwink.' + k, JSON.stringify(v)); } catch {} },
+};
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  if (props) for (const k in props) {
+    const v = props[k];
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k === 'text') e.textContent = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat()) { if (c == null || c === false) continue; e.append(c instanceof Node ? c : document.createTextNode(String(c))); }
+  return e;
+}
+
+/* ---------- State ---------- */
+const S = { uid: null, room: '', G: null, rev: 0, P: {}, played: {}, dict: null, ready: false, online: true,
+  nick: store.get('name', ''), codeIn: '', draft: '', editing: false, lieMsg: '', oddOk: '', rounds: 6, confirm: null, toast: '', notice: '', busy: false };
+let listeners = [];
+
+const me = () => S.P[S.uid];
+const joined = () => !!me() && !me().left;
+const isHost = () => !!(S.G && S.G.hostId === S.uid);
+const nameOf = id => (S.P[id] && S.P[id].name) || 'Someone';
+const players = () => Object.keys(S.P).filter(id => !S.P[id].left).sort((a, b) => (S.P[a].joinedAt || 0) - (S.P[b].joinedAt || 0));
+const fact = () => S.G && FBY[S.G.factId];
+const cleanName = v => String(v || '').trim().slice(0, 16);
+const newCode = () => Array.from({ length: 4 }, () => 'BCDFGHJKLMNPQRSTVWXZ'[Math.random() * 20 | 0]).join('');
+const link = () => location.origin + location.pathname + '#' + S.room;
+const roomRef = p => db.ref(ROOT + 'rooms/' + S.room + (p ? '/' + p : ''));
+
+function fail(e) { console.error(e); S.toast = 'Couldn\'t save that: ' + (e && e.message || e) + '. Check your connection and try again.'; paint(); }
+function writeGame(patch) {
+  const G = Object.assign({}, S.G, patch);
+  S.G = G; S.rev++; paint();
+  roomRef('game').set({ rev: S.rev, json: JSON.stringify(G) }).catch(fail);
+}
+function savePlayer(patch) {
+  const doc = Object.assign({ name: cleanName(S.nick), joinedAt: Date.now(), online: true }, me() || {}, patch);
+  S.P = Object.assign({}, S.P, { [S.uid]: doc }); paint();
+  return roomRef('players/' + S.uid).set(doc).catch(fail);
+}
+
+/* ---------- Rooms ---------- */
+function off() { listeners.forEach(f => f()); listeners = []; }
+function on(ref, fn) { const cb = s => fn(s.val()); ref.on('value', cb, e => { S.notice = 'Lost touch with the room: ' + e.message; paint(); }); listeners.push(() => ref.off('value', cb)); }
+function watch(code) {
+  off();
+  S.room = code; store.set('room', code); history.replaceState(null, '', '#' + code);
+  on(roomRef('game'), v => {
+    if (!v) { S.G = null; paint(); return; }
+    if (v.rev < S.rev && S.G) return;
+    S.rev = v.rev; const was = S.G && S.G.phase + S.G.round + S.G.gid;
+    S.G = JSON.parse(v.json);
+    if (was !== S.G.phase + S.G.round + S.G.gid) { S.editing = false; S.lieMsg = ''; S.oddOk = ''; if (S.G.phase !== 'write') S.draft = ''; }
+    hostDuties(); paint();
+  });
+  on(roomRef('players'), v => { S.P = v || {}; hostDuties(); paint(); });
+  on(db.ref('.info/connected'), v => {
+    S.online = !!v;
+    if (v && S.P[S.uid]) { const r = roomRef('players/' + S.uid + '/online'); r.onDisconnect().set(false); r.set(true); }
+    paint();
+  });
+}
+function leave() {
+  if (S.room && me()) roomRef('players/' + S.uid).update({ left: true, online: false });
+  off(); S.room = ''; S.G = null; S.P = {}; S.rev = 0; S.confirm = null;
+  store.set('room', ''); history.replaceState(null, '', location.pathname); paint(true);
+}
+function needNick() { if (cleanName(S.nick)) { store.set('name', cleanName(S.nick)); return false; } S.toast = 'Add your name first.'; paint(); return true; }
+async function hostRoom() {
+  if (needNick() || S.busy) return;
+  S.busy = true; paint();
+  try {
+    let code; do code = newCode(); while ((await db.ref(ROOT + 'rooms/' + code + '/meta').get()).exists());
+    await db.ref(ROOT + 'rooms/' + code + '/meta').set({ made: Date.now(), by: S.uid });
+    S.room = code; S.rev = 0; S.P = {};
+    await savePlayer({ name: cleanName(S.nick), joinedAt: Date.now(), left: null });
+    S.G = null; writeGame(freshGame());
+    watch(code);
+  } catch (e) { fail(e); }
+  S.busy = false; paint(true);
+}
+async function joinRoom(code) {
+  if (needNick() || S.busy) return;
+  code = String(code || '').toUpperCase().replace(/[^A-Z]/g, '');
+  if (code.length !== 4) { S.toast = 'Room codes have 4 letters.'; return paint(); }
+  S.busy = true; paint();
+  try {
+    if (!(await db.ref(ROOT + 'rooms/' + code + '/meta').get()).exists()) { S.toast = 'There\'s no room called ' + code + '.'; }
+    else {
+      S.room = code;
+      const mine = (await roomRef('players/' + S.uid).get()).val();
+      S.P = mine ? { [S.uid]: mine } : {};
+      await savePlayer({ name: cleanName(S.nick), left: null, joinedAt: mine && !mine.left ? mine.joinedAt : Date.now() });
+      watch(code);
+    }
+  } catch (e) { fail(e); }
+  S.busy = false; paint(true);
+}
+const freshGame = () => ({ v: 1, gid: 'g' + Date.now().toString(36), hostId: S.uid, phase: 'lobby', round: 0, totalRounds: S.rounds, order: [], factId: null, options: [], truthers: [], results: null, base: {}, baseStats: {}, scores: {}, stats: {} });
+
+/* ---------- Host actions ---------- */
+function markPlayed(id) { S.played[id] = Date.now(); db.ref(ROOT + 'played/' + id).set(S.played[id]).catch(() => {}); }
+function start() {
+  if (!isHost()) return;
+  const order = H.pickFacts(FACTS.map(f => f.id), S.played, S.rounds);
+  markPlayed(order[0]);
+  writeGame({ phase: 'write', round: 1, totalRounds: order.length, order, factId: order[0], options: [], truthers: [], results: null, base: {}, baseStats: {}, scores: {}, stats: {} });
+}
+const liesNow = () => players().filter(id => S.P[id].lieR === S.G.round && S.P[id].lie).map(id => ({ id, text: S.P[id].lie }));
+function shuffle() {
+  if (!isHost() || S.G.phase !== 'write') return;
+  const { options, truthers } = H.buildOptions(fact(), liesNow());
+  writeGame({ phase: 'vote', options, truthers });
+}
+function score(ruled) {
+  const G = S.G, votes = {}, flags = {};
+  players().forEach(id => { const p = S.P[id]; if (p.voteR === G.round && p.vote) votes[id] = p.vote; });
+  const r = H.scoreRound(G.options, votes, G.truthers || [], ruled);
+  return { results: { round: G.round, rows: r.rows, deltas: r.deltas, ruled }, scores: H.addUp(G.base, r.deltas), stats: H.addStats(G.baseStats, r.stats) };
+}
+function reveal() {
+  if (!isHost() || S.G.phase !== 'vote') return;
+  S.G = Object.assign({}, S.G, { base: S.G.scores || {}, baseStats: S.G.stats || {} });
+  writeGame(Object.assign({ phase: 'reveal' }, score([])));
+}
+// While the reveal is up, players can call a lie too close to the truth. The host re-scores when the majority changes.
+function hostDuties() {
+  const G = S.G;
+  if (!isHost() || !G || G.phase !== 'reveal' || !G.results) return;
+  const flags = {};
+  players().forEach(id => { const p = S.P[id]; if (p.closeR === G.round + ':' + G.gid) flags[id] = p.close || []; });
+  const ruled = H.rulings(G.options, flags, players());
+  if (ruled.join() !== (G.results.ruled || []).join()) writeGame(score(ruled));
+}
+function logRound() {
+  const G = S.G, raw = {};
+  players().forEach(id => { if (S.P[id].lieR === G.round) raw[id] = S.P[id].lie; });
+  const rec = H.roundRecord(S.room, G.gid, G.round, fact(), G.options, G.results.rows, raw, G.truthers, G.results.ruled);
+  rec.players = players().length;
+  db.ref(ROOT + 'answers/' + S.room + '-' + G.gid + '-r' + G.round).set(rec).catch(() => {});
+}
+function next() {
+  if (!isHost()) return;
+  const G = S.G;
+  if (G.results) logRound();
+  if (G.round >= G.totalRounds) return writeGame({ phase: 'final' });
+  const r = G.round + 1;
+  markPlayed(G.order[r - 1]);
+  writeGame({ phase: 'write', round: r, factId: G.order[r - 1], options: [], truthers: [], results: null });
+}
+function endNow() { if (S.G.results) logRound(); writeGame({ phase: 'final' }); }
+function playAgain() { S.confirm = null; writeGame(Object.assign(freshGame(), { hostId: S.uid })); }
+function takeOver() { S.confirm = null; writeGame({ hostId: S.uid }); }
+
+/* ---------- Player actions ---------- */
+function submitLie() {
+  const G = S.G, text = S.draft.replace(/\s+/g, ' ').trim().slice(0, H.RULES.maxLie);
+  if (!text) { S.lieMsg = 'Write something first.'; return dyn(); }
+  if (!G || G.phase !== 'write') return;
+  const odd = H.oddWords(text, S.dict);
+  if (odd.length && S.oddOk !== text.toUpperCase()) {
+    S.oddOk = text.toUpperCase();
+    S.lieMsg = 'Check the spelling of ' + odd.map(w => w.toUpperCase()).join(', ') + '. A typo can give you away. Names are fine. Tap again to lock it in.';
+    return dyn();
+  }
+  S.editing = false; S.lieMsg = ''; S.draft = ''; S.oddOk = '';
+  savePlayer({ lieR: G.round, lie: text });
+}
+function vote(oid) { savePlayer({ voteR: S.G.round, vote: oid }); }
+function flag(oid) {
+  const G = S.G, key = G.round + ':' + G.gid, p = me() || {};
+  const cur = p.closeR === key ? (p.close || []) : [];
+  savePlayer({ closeR: key, close: cur.includes(oid) ? cur.filter(x => x !== oid) : cur.concat(oid) });
+}
+
+/* ---------- Pieces ---------- */
+function prompt(f, fill) {
+  const [a, b] = f.q.split('____');
+  return h('p', { class: 'q' }, a, h('span', { class: 'blank' }, fill || '\u00a0?\u00a0'), b);
+}
+function qCard(extra) {
+  const G = S.G;
+  return h('div', { class: 'card' }, h('div', { class: 'rnd', text: 'ROUND ' + G.round + ' OF ' + G.totalRounds }), prompt(fact(), extra && extra.fill), extra && extra.after);
+}
+function nameField() {
+  return [h('label', { for: 'nick', text: 'Your name' }),
+    h('input', { type: 'text', id: 'nick', maxlength: '16', autocomplete: 'nickname', value: S.nick, placeholder: 'e.g. Sam', oninput: e => { S.nick = e.target.value; } })];
+}
+const rosterBox = role => h('div', { class: 'roster', 'data-role': role });
+const hostBar = (label, fn) => h('div', { class: 'hostbar' }, h('button', { class: 'btn wide', 'data-role': 'hostbtn', onclick: fn, text: label }));
+function standings() {
+  const G = S.G, sc = G.scores || {}, d = (G.phase === 'reveal' && G.results && G.results.deltas) || {};
+  const ids = players().slice().sort((a, b) => (sc[b] || 0) - (sc[a] || 0));
+  return h('table', null, ids.map(id => h('tr', null, h('td', { text: nameOf(id) + (id === S.uid ? ' (you)' : '') }), h('td', { class: 'd', text: d[id] ? '+' + d[id] : '' }), h('td', { class: 'n', text: String(sc[id] || 0) }))));
+}
+const R = H.RULES;
+const howTo = () => h('ol', { class: 'steps' },
+  h('li', null, 'Everyone sees a strange-but-true fact with a word missing.'),
+  h('li', null, 'Write a fake answer convincing enough to fool your friends. Everything is shown in capitals, so handwriting-style tells disappear.'),
+  h('li', null, 'The house slips in a few fake answers of its own.'),
+  h('li', null, 'Vote for the real one. Find the truth for ' + R.truthPoints + ' points. Get ' + R.foolPoints + ' points for every player who falls for your lie.'),
+  h('li', null, 'If you write the exact truth, you get the ' + R.truthPoints + ' points and sit out the vote.'),
+  h('li', null, 'Was a lie so close to the truth it wasn\'t fair? At the reveal, call it "too close". If most players agree, its voters get the truth points and its writer gets nothing for it.'));
+
+/* ---------- Views ---------- */
+function heroArt() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 360 200'); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', 'Three answer cards fanned out, one stamped with a question mark');
+  svg.innerHTML = '<g transform="translate(180 190)">' +
+    [-16, 0, 16].map((r, i) => '<g transform="rotate(' + r + ') translate(-62 -175)"><rect width="124" height="164" rx="14" fill="#fff" stroke="#0b3d2f" stroke-width="3"/>' +
+      '<rect x="16" y="26" width="' + [80, 92, 70][i] + '" height="9" rx="4" fill="#cfdad4"/><rect x="16" y="44" width="' + [92, 60, 88][i] + '" height="9" rx="4" fill="#cfdad4"/><rect x="16" y="62" width="' + [56, 84, 64][i] + '" height="9" rx="4" fill="#cfdad4"/>' +
+      (i === 2 ? '<g transform="translate(62 116) rotate(-14)"><circle r="30" fill="none" stroke="#ff5d3a" stroke-width="5"/><text y="13" text-anchor="middle" font-family="Bowlby One,Impact,sans-serif" font-size="38" fill="#ff5d3a">?</text></g>' :
+        '<rect x="16" y="104" width="44" height="9" rx="4" fill="#cfdad4"/>') + '</g>').join('') + '</g>';
+  return svg;
+}
+function vHome() {
+  const invited = (location.hash.slice(1).match(/^[A-Za-z]{4}$/) || [''])[0].toUpperCase();
+  if (invited && !S.codeIn) S.codeIn = invited;
+  const code = h('input', { type: 'text', id: 'code', maxlength: '4', autocomplete: 'off', autocapitalize: 'characters', value: S.codeIn, placeholder: 'ABCD',
+    oninput: e => { S.codeIn = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') joinRoom(S.codeIn); } });
+  return [h('section', { class: 'hero' }, heroArt(), h('h1', null, 'Lie well. ', h('em', null, 'Spot the truth.')),
+      h('p', null, 'A bluffing game for 2 to 8 players in the same room, each on their own phone.')),
+    h('div', { class: 'card' }, h('h2', { text: invited ? 'You\'re invited to room ' + invited : 'Play' }), nameField(), h('div', { class: 'gap' }),
+      h('div', { class: 'duo' }, h('div', null, h('label', { for: 'code', text: 'Room code' }), code), h('button', { class: 'btn', onclick: () => joinRoom(S.codeIn), disabled: S.busy || null, text: 'Join' })),
+      h('div', { class: 'gap' }),
+      invited ? null : h('button', { class: 'btn wide ghost', onclick: hostRoom, disabled: S.busy || null, text: 'Start a new room' }),
+      S.notice ? h('p', { class: 'msg', role: 'alert', text: S.notice }) : null),
+    h('div', { class: 'card' }, h('h3', { text: 'How to play' }), howTo())];
+}
+function shareButton() {
+  const b = h('button', { class: 'btn ghost', text: 'Share the link' });
+  b.onclick = async () => {
+    try { if (navigator.share) await navigator.share({ title: 'Hoodwink', text: 'Play Hoodwink with me. Room ' + S.room, url: link() }); else { await navigator.clipboard.writeText(link()); b.textContent = 'Link copied'; } }
+    catch (e) { if (e.name !== 'AbortError') b.textContent = link(); }
+  };
+  return b;
+}
+function vLobby() {
+  const fresh = FACTS.filter(f => !S.played[f.id]).length;
+  const out = [h('div', { class: 'card' }, h('h2', { text: 'Room' }), h('div', { class: 'code', text: S.room }),
+    h('p', { class: 'muted', text: 'Friends can join with this code or the link.' }), shareButton(),
+    h('h3', { style: 'margin-top:16px', text: 'Players' }), rosterBox('lobby'))];
+  if (!joined()) out.push(h('div', { class: 'card' }, nameField(), h('div', { class: 'gap' }), h('button', { class: 'btn wide', onclick: () => joinRoom(S.room), text: 'Join the game' })));
+  else if (isHost()) {
+    out.push(h('div', { class: 'card' }, h('h3', { text: 'Rounds' }),
+      h('div', { class: 'seg' }, [4, 6, 8].map(n => h('button', { class: S.rounds === n ? 'on' : '', 'aria-pressed': String(S.rounds === n), onclick: () => { S.rounds = n; paint(true); }, text: String(n) }))),
+      h('p', { class: 'muted small', text: 'Best with 3 to 8 players. With 2, the house adds more fakes so there\'s still plenty to choose from.' }),
+      h('p', { class: 'small', text: fresh + ' of ' + FACTS.length + ' questions never played. New ones come first, then the ones played longest ago.' })));
+    out.push(hostBar('Start the game', start));
+  } else out.push(h('div', { class: 'card' }, h('p', { text: 'You\'re in. Waiting for ' + nameOf(S.G.hostId) + ' to start…' })));
+  out.push(h('div', { class: 'card' }, h('h3', { text: 'How to play' }), howTo()));
+  return out;
+}
+function vWrite() {
+  const G = S.G, p = me(), done = p && p.lieR === G.round && p.lie, out = [];
+  if (!joined()) {
+    out.push(qCard());
+    out.push(h('div', { class: 'card' }, h('p', { text: 'A game is under way. Jump in!' }), nameField(), h('div', { class: 'gap' }), h('button', { class: 'btn wide', onclick: () => joinRoom(S.room), text: 'Join the game' })));
+  } else if (!done || S.editing) {
+    const ta = h('textarea', { id: 'lie', maxlength: String(H.RULES.maxLie), autocapitalize: 'characters', spellcheck: 'true', placeholder: 'YOUR MOST CONVINCING FAKE…', oninput: e => { S.draft = e.target.value; } });
+    if (S.editing && !S.draft) S.draft = p.lie;
+    ta.value = S.draft;
+    out.push(qCard({ after: [h('label', { for: 'lie', text: 'Fill the blank with a lie' }), ta,
+      h('p', { class: 'msg', 'data-role': 'liemsg', 'aria-live': 'polite' }),
+      h('button', { class: 'btn wide', onclick: submitLie, text: 'Lock in my lie' }),
+      h('p', { class: 'muted small', text: 'Keep it short and natural. Answers that look like everyone else\'s are hardest to spot.' })] }));
+  } else {
+    out.push(qCard({ after: [h('p', { class: 'muted', text: 'Your lie is in:' }), h('p', { class: 'q', text: H.tidy(p.lie) }),
+      h('button', { class: 'btn ghost', onclick: () => { S.editing = true; S.draft = p.lie; paint(true); }, text: 'Change it' })] }));
+  }
+  out.push(h('div', { class: 'card' }, h('h3', { text: 'Who\'s written a lie' }), rosterBox('lies')));
+  if (isHost()) out.push(hostBar('Shuffle answers', shuffle));
+  return out;
+}
+function vVote() {
+  const G = S.G, p = me(), mine = p && p.voteR === G.round ? p.vote : null, out = [qCard()];
+  const truther = (G.truthers || []).includes(S.uid);
+  if (joined() && truther) out.push(h('div', { class: 'note', text: 'Plot twist: your answer was the real one! You get ' + R.truthPoints + ' points and sit out this vote.' }));
+  const opts = G.options.map(o => {
+    const own = o.authors.includes(S.uid);
+    return h('button', { class: 'opt' + (mine === o.oid ? ' sel' : ''), disabled: own || !joined() || truther || null, 'aria-pressed': String(mine === o.oid), onclick: () => vote(o.oid) },
+      o.text, own ? h('small', { text: 'Your lie' }) : mine === o.oid ? h('small', { text: 'Your pick (tap another to change)' }) : null);
+  });
+  out.push(h('div', { class: 'card' }, h('h3', { text: joined() ? 'Which one is true?' : 'Join next round to vote' }), h('div', { class: 'opts' }, opts)));
+  out.push(h('div', { class: 'card' }, h('h3', { text: 'Who\'s voted' }), rosterBox('votes')));
+  if (isHost()) out.push(hostBar('Reveal the truth', reveal));
+  return out;
+}
+function vReveal() {
+  const G = S.G, f = fact(), res = G.results || { rows: [], ruled: [] }, ruled = res.ruled || [];
+  const rowBy = {}; res.rows.forEach(r => { rowBy[r.oid] = r; });
+  const truth = G.options.find(o => o.kind === 'truth');
+  const n = o => rowBy[o.oid] ? rowBy[o.oid].voters.length : 0;
+  const others = G.options.filter(o => o.kind !== 'truth').sort((a, b) => n(b) - n(a));
+  const key = G.round + ':' + G.gid, myFlags = me() && me().closeR === key ? (me().close || []) : [];
+  const card = o => {
+    const r = rowBy[o.oid] || { voters: [], points: {}, writers: [] }, close = ruled.includes(o.oid);
+    const tags = [];
+    if (o.kind === 'truth') tags.push(h('span', { class: 'tag true', text: 'THE TRUTH' }));
+    else if (o.kind === 'house') tags.push(h('span', { class: 'tag', text: 'HOUSE LIE' }));
+    else tags.push(h('span', { class: 'tag', text: o.authors.map(nameOf).join(' & ') + '\'s lie' }));
+    if (close) tags.push(h('span', { class: 'tag close', text: 'RULED TOO CLOSE' }));
+    let who = r.voters.length ? (o.kind === 'truth' || close ? 'Found it: ' : 'Fooled: ') + r.voters.map(nameOf).join(', ') : (o.kind === 'truth' ? 'Nobody voted for it' : 'Fooled nobody');
+    if (o.kind === 'truth' && r.writers.length) who = 'Wrote the truth: ' + r.writers.map(nameOf).join(', ') + ' · ' + who;
+    const pts = Object.keys(r.points).map(id => nameOf(id) + ' +' + r.points[id]).join(', ');
+    let fl = null;
+    if (o.kind === 'lie') {
+      const judges = players().filter(id => !o.authors.includes(id));
+      const yes = judges.filter(id => { const p = S.P[id]; return p.closeR === key && (p.close || []).includes(o.oid); }).length;
+      const can = joined() && !o.authors.includes(S.uid);
+      const label = (myFlags.includes(o.oid) ? '✓ ' : '') + 'Too close to the truth' + (yes ? ' (' + yes + ' of ' + judges.length + ')' : '');
+      fl = can ? h('button', { class: 'flag' + (myFlags.includes(o.oid) ? ' on' : ''), 'aria-pressed': String(myFlags.includes(o.oid)), onclick: () => flag(o.oid), text: label })
+        : yes ? h('div', { class: 'who', text: yes + ' of ' + judges.length + ' say it\'s too close to the truth' }) : null;
+    }
+    return h('div', { class: 'res' + (o.kind === 'truth' ? ' truth' : close ? ' close' : '') }, h('div', { class: 't', text: o.text }), h('div', null, tags),
+      h('div', { class: 'who' }, who, pts ? [' · ', h('span', { class: 'pts', text: pts })] : null),
+      close ? h('div', { class: 'who', text: 'Its voters get the truth points; no points for fooling them.' }) : null, fl);
+  };
+  const out = [h('div', { class: 'card' }, h('div', { class: 'rnd', text: 'ROUND ' + G.round + ' OF ' + G.totalRounds }), prompt(f, truth ? truth.text : f.a[0].toUpperCase()), h('div', { class: 'note', text: f.note }))];
+  out.push(h('div', { class: 'card' }, h('h3', { text: 'The reveal' }), others.map(card), truth ? card(truth) : null));
+  out.push(h('div', { class: 'card' }, h('h3', { text: 'Scores' }), standings()));
+  if (isHost()) {
+    const last = G.round >= G.totalRounds;
+    out.push(h('div', { class: 'hostbar' }, h('button', { class: 'btn wide', onclick: next, text: last ? 'See final results' : 'Next round' }),
+      last ? null : h('button', { class: 'link', onclick: endNow, text: 'End the game now' })));
+  }
+  return out;
+}
+function vFinal() {
+  const G = S.G, sc = G.scores || {};
+  const ids = players().slice().sort((a, b) => (sc[b] || 0) - (sc[a] || 0));
+  const top = ids.length ? sc[ids[0]] || 0 : 0, winners = ids.filter(id => (sc[id] || 0) === top);
+  const aw = H.awards(G.stats || {});
+  const award = (label, a, unit) => h('div', { class: 'award' }, h('b', { text: label }), a ? nameOf(a.id) + ' · ' + a.value + ' ' + unit + (a.value === 1 ? '' : 's') : 'Nobody');
+  return [h('div', { class: 'card win' }, heroArt(), h('h2', { text: winners.length > 1 ? 'It\'s a tie!' : nameOf(winners[0]) + ' wins!' }),
+      h('p', { class: 'muted', text: winners.length > 1 ? winners.map(nameOf).join(' & ') + ' share the top spot on ' + top + ' points.' : 'With ' + top + ' points.' })),
+    h('div', { class: 'card' }, h('h3', { text: 'Final scores' }), standings(),
+      h('div', { class: 'awards' }, award('Master liar', aw.liar, 'player fooled'), award('Sharpest eye', aw.eye, 'truth found'), award('Fell for the house', aw.house, 'time'))),
+    isHost() ? hostBar('Play again', playAgain) : h('div', { class: 'card' }, h('p', { class: 'muted', text: 'Waiting for ' + nameOf(G.hostId) + ' to start another game…' }))];
+}
+const vMessage = (title, body) => [h('div', { class: 'card' }, h('h2', { text: title }), h('p', { class: 'muted', text: body }))];
+
+/* ---------- Rendering ---------- */
+let lastKey = '', toastFor = '';
+function viewKey() {
+  const G = S.G, p = me();
+  return [S.ready, S.room, S.busy, G && G.phase, G && G.round, G && G.gid, G && G.hostId, G && (G.options || []).length, joined(),
+    p && p.lieR, p && p.lie, p && p.voteR, p && p.vote, p && p.closeR, p && (p.close || []).join(), S.editing, S.rounds, S.confirm, (G && G.truthers || []).join(),
+    G && G.results && (G.results.ruled || []).join(), G && G.phase === 'reveal' && JSON.stringify(players().map(id => [S.P[id].closeR, S.P[id].close])), S.notice, Object.keys(S.played).length].join('|');
+}
+function paint(force) {
+  const k = viewKey();
+  if (force || k !== lastKey) { lastKey = k; build(); }
+  dyn();
+}
+function build() {
+  let v;
+  if (!S.ready) v = vMessage('Shuffling the deck…', S.notice || 'Connecting to the game.');
+  else if (!S.room) v = vHome();
+  else if (!S.G) v = vMessage('Loading the room…', '');
+  else v = { lobby: vLobby, write: vWrite, vote: vVote, reveal: vReveal, final: vFinal }[S.G.phase]?.() || vHome();
+  const focusId = document.activeElement && document.activeElement.id;
+  app.replaceChildren(...v);
+  if (focusId && focusId !== 'notedraft') { const el = $(focusId); if (el) { el.focus(); if (el.setSelectionRange && el.value) el.setSelectionRange(el.value.length, el.value.length); } }
+
+  const f = [];
+  if (S.room && S.G) {
+    if (joined() && !isHost() && S.G.phase !== 'final') f.push(h('button', { class: 'link', onclick: () => { S.confirm = 'host'; paint(); }, text: 'Host gone quiet? Take over hosting' }));
+    if (isHost() && S.G.phase !== 'lobby' && S.G.phase !== 'final') f.push(h('button', { class: 'link', onclick: () => { S.confirm = 'new'; paint(); }, text: 'Start a fresh game' }));
+    f.push(h('button', { class: 'link', onclick: () => { S.confirm = 'leave'; paint(); }, text: 'Leave room ' + S.room }));
+  }
+  foot.replaceChildren(...f);
+  document.querySelectorAll('.modal').forEach(m => m.remove());
+  if (S.confirm) {
+    const c = { new: ['Start a fresh game?', 'This ends the current game for everyone. Players stay in the room.', 'Start fresh', playAgain],
+      host: ['Take over as host?', 'Only do this if the host has left. You\'ll run the shuffle and reveal buttons from now on.', 'Take over', takeOver],
+      leave: ['Leave this room?', 'You can come back with the code ' + S.room + '.', 'Leave', leave] }[S.confirm];
+    document.body.append(h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true' }, h('div', { class: 'card' }, h('h3', { text: c[0] }), h('p', { class: 'muted', text: c[1] }),
+      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: c[3], text: c[2] }), h('button', { class: 'btn ghost', onclick: () => { S.confirm = null; paint(); }, text: 'Cancel' })))));
+  }
+}
+function dyn() {
+  const G = S.G;
+  if (G && S.room && G.phase !== 'lobby' && joined()) { statusEl.hidden = false; statusEl.textContent = (!S.online ? 'Reconnecting… · ' : '') + ((G.scores && G.scores[S.uid]) || 0) + ' pts'; }
+  else if (S.room && !S.online) { statusEl.hidden = false; statusEl.textContent = 'Reconnecting…'; }
+  else statusEl.hidden = true;
+  const ids = players();
+  const fill = (role, doneFn) => {
+    const box = document.querySelector('[data-role="' + role + '"]'); if (!box) return;
+    box.replaceChildren(...ids.map(id => {
+      const d = doneFn ? doneFn(S.P[id], id) : false;
+      return h('span', { class: 'chip' + (d ? ' done' : '') + (S.P[id].online === false ? ' away' : '') }, doneFn ? (d ? '✓ ' : '… ') : '', nameOf(id), G && id === G.hostId ? h('b', { text: ' · host' }) : null);
+    }));
+  };
+  fill('lobby', null);
+  if (G) {
+    fill('lies', p => p.lieR === G.round && !!p.lie);
+    fill('votes', (p, id) => (p.voteR === G.round && !!p.vote) || (G.truthers || []).includes(id));
+  }
+  const btn = document.querySelector('[data-role="hostbtn"]');
+  if (btn && G) {
+    if (G.phase === 'write') { const n = ids.filter(id => S.P[id].lieR === G.round && S.P[id].lie).length; btn.textContent = n < ids.length ? 'Shuffle answers (' + n + ' of ' + ids.length + ' in)' : 'Shuffle answers'; }
+    if (G.phase === 'vote') { const n = ids.filter(id => (S.P[id].voteR === G.round && S.P[id].vote) || (G.truthers || []).includes(id)).length; btn.textContent = n < ids.length ? 'Reveal the truth (' + n + ' of ' + ids.length + ' voted)' : 'Reveal the truth'; }
+    if (G.phase === 'lobby') btn.disabled = ids.length < 2;
+  }
+  const msg = document.querySelector('[data-role="liemsg"]'); if (msg) msg.textContent = S.lieMsg;
+  let toast = $('toast');
+  if (S.toast && toastFor !== S.toast) { const t = toastFor = S.toast; setTimeout(() => { if (S.toast === t) { S.toast = ''; toastFor = ''; dyn(); } }, 4000); }
+  if (S.toast) { if (!toast) { toast = h('div', { id: 'toast', class: 'note', role: 'status' }); document.body.append(toast); } toast.textContent = S.toast; }
+  else if (toast) toast.remove();
+}
+
+/* ---------- Playtest notes: a shared list Claude reads later ---------- */
+const notesEl = $('notes'), notesBtn = $('notesBtn');
+const N = { open: false, draft: '', list: [], sub: false, msg: '' };
+function watchNotes() {
+  if (N.sub || !S.uid) return;
+  N.sub = true;
+  db.ref(ROOT + 'notes').orderByChild('at').limitToLast(10).on('value', s => { N.list = Object.values(s.val() || {}).sort((x, y) => (y.at || 0) - (x.at || 0)); listNotes(); }, () => {});
+}
+function saveNote() {
+  const text = N.draft.trim().slice(0, 1000);
+  if (!text) return;
+  if (!S.uid) { N.msg = 'Notes need the game to be connected first.'; return listNotes(); }
+  const G = S.G;
+  const doc = { text, name: cleanName(S.nick), at: Date.now(), room: S.room || null, gid: G ? G.gid : null, round: G ? G.round : null, phase: G ? G.phase : null, factId: G ? G.factId || null : null };
+  N.draft = ''; N.msg = 'Saved. Thanks!';
+  const ta = $('notedraft'); if (ta) ta.value = '';
+  listNotes();
+  db.ref(ROOT + 'notes/n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)).set(doc).catch(fail);
+}
+function buildNotes() {
+  notesEl.hidden = !N.open; notesBtn.setAttribute('aria-expanded', String(N.open));
+  if (!N.open) return;
+  watchNotes();
+  const ta = h('textarea', { id: 'notedraft', maxlength: '1000', placeholder: 'Anything broken, unfair or fun? Saved with the current round.', oninput: e => { N.draft = e.target.value; } });
+  ta.value = N.draft;
+  notesEl.replaceChildren(h('div', { class: 'card' }, h('h3', { text: 'Notes for Claude' }),
+    h('p', { class: 'muted small', text: 'Anyone can read these notes, and Claude reads them when asked to improve the game. Leave personal details out.' }),
+    ta, h('div', { class: 'gap' }),
+    h('div', { class: 'row' }, h('button', { class: 'btn', onclick: saveNote, text: 'Save note' }), h('button', { class: 'btn ghost', onclick: () => { N.open = false; buildNotes(); }, text: 'Close' })),
+    h('p', { class: 'msg', 'data-role': 'notemsg', 'aria-live': 'polite' }),
+    h('ul', { class: 'nl', 'data-role': 'notelist' })));
+  listNotes();
+}
+function listNotes() {
+  const m = notesEl.querySelector('[data-role="notemsg"]'); if (m) m.textContent = N.msg;
+  const ul = notesEl.querySelector('[data-role="notelist"]'); if (!ul) return;
+  ul.replaceChildren(...N.list.map(n => h('li', null, String(n.text || ''), h('small', { text: (n.name || 'Someone') + ' · ' + new Date(n.at || 0).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) + (n.round ? ' · round ' + n.round : '') }))));
+}
+notesBtn.addEventListener('click', () => { N.open = !N.open; N.msg = ''; buildNotes(); if (N.open) $('notedraft')?.focus(); });
+
+/* ---------- Boot ---------- */
+fetch('dictionary.txt').then(r => r.ok ? r.text() : '').then(t => { if (t) S.dict = new Set(t.split(' ')); }).catch(() => {});
+paint();
+firebase.auth().onAuthStateChanged(async u => {
+  if (!u) return firebase.auth().signInAnonymously().catch(e => { S.notice = 'Could not sign in: ' + e.message; paint(true); });
+  S.uid = u.uid;
+  db.ref(ROOT + 'played').on('value', s => { S.played = s.val() || {}; paint(); }, () => {});
+  const invited = (location.hash.slice(1).match(/^[A-Za-z]{4}$/) || [''])[0].toUpperCase(), back = invited || store.get('room', '');
+  if (back) try {                                 // come straight back after a reload or a locked phone
+    const mine = (await db.ref(ROOT + 'rooms/' + back + '/players/' + S.uid).get()).val();
+    if (mine && !mine.left) { S.P = { [S.uid]: mine }; watch(back); }
+  } catch {}
+  S.ready = true; paint(true);
+});
+window.addEventListener('hashchange', () => { if (!S.room) paint(true); });
+})();
