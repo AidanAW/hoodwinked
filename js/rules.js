@@ -88,14 +88,15 @@
   }
 
   // votes: {playerId: oid}. truthers: wrote the exact truth. ruled: oids of lies ruled too close.
-  function scoreRound(options, votes, truthers, ruled) {
+  // idle: players who handed nothing in. Only used for the booby prizes.
+  function scoreRound(options, votes, truthers, ruled, idle) {
     ruled = ruled || [];
     const by = {}; options.forEach(o => { by[o.oid] = o; });
     const deltas = {}, add = (id, n) => { deltas[id] = (deltas[id] || 0) + n; };
     const rows = options.map(o => ({ oid: o.oid, voters: [], points: {}, writers: o.kind === 'truth' ? truthers.slice() : [] }));
     const row = {}; rows.forEach(r => { row[r.oid] = r; });
     const stats = {};
-    const st = (id, k) => { stats[id] = stats[id] || { fooled: 0, found: 0, house: 0 }; stats[id][k]++; };
+    const st = (id, k) => { stats[id] = stats[id] || { fooled: 0, found: 0, house: 0, duped: 0, ignored: 0, idle: 0 }; stats[id][k]++; };
     truthers.forEach(id => { add(id, RULES.truthPoints); row[options.find(o => o.kind === 'truth').oid].points[id] = RULES.truthPoints; });
     for (const voter of Object.keys(votes)) {
       if (truthers.includes(voter)) continue;
@@ -105,7 +106,10 @@
       if (o.kind === 'truth' || ruled.includes(o.oid)) { add(voter, RULES.truthPoints); row[o.oid].points[voter] = (row[o.oid].points[voter] || 0) + RULES.truthPoints; st(voter, 'found'); }
       else if (o.kind === 'lie') o.authors.forEach(a => { add(a, RULES.foolPoints); row[o.oid].points[a] = (row[o.oid].points[a] || 0) + RULES.foolPoints; st(a, 'fooled'); });
       else st(voter, 'house');
+      if (o.kind !== 'truth' && !ruled.includes(o.oid)) st(voter, 'duped');
     }
+    options.forEach(o => { if (o.kind === 'lie' && !row[o.oid].voters.length) o.authors.forEach(a => st(a, 'ignored')); });
+    (idle || []).forEach(id => st(id, 'idle'));
     return { deltas, rows, stats };
   }
 
@@ -136,9 +140,11 @@
     return out;
   }
 
-  function awards(stats) {
-    const best = k => { let top = null; for (const id in stats || {}) { const v = stats[id][k] || 0; if (v > 0 && (!top || v > top.value)) top = { id, value: v }; } return top; };
-    return { liar: best('fooled'), eye: best('found'), house: best('house') };
+  // The lie that fooled the most people so far this game. The earlier one keeps it on a tie.
+  function bestLie(prev, factId, options, rows, ruled) {
+    let top = prev || null;
+    for (const o of options) { const n = rows.find(r => r.oid === o.oid).voters.length; if (o.kind === 'lie' && !ruled.includes(o.oid) && n > (top ? top.n : 0)) top = { id: factId, text: o.text, authors: o.authors, n }; }
+    return top;
   }
 
   // One round's answers, for building a bank of human-written lies. No names.
@@ -156,7 +162,7 @@
     };
   }
 
-  const api = { RULES, norm, bare, words, tidy, shuffle, isTruth, similar, lengthRange, pickByLength, houseCount, buildOptions, rulings, scoreRound, addUp, addStats, pickFacts, oddWords, awards, roundRecord };
+  const api = { RULES, norm, bare, words, tidy, shuffle, isTruth, similar, lengthRange, pickByLength, houseCount, buildOptions, rulings, scoreRound, addUp, addStats, pickFacts, oddWords, bestLie, roundRecord };
   root.Hoodwink = api;
   if (typeof module !== 'undefined') module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

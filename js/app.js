@@ -141,7 +141,7 @@ function start() {
   if (!isHost()) return;
   const order = H.pickFacts(FACTS.map(f => f.id), S.played, S.rounds);
   markPlayed(order[0]);
-  writeGame({ phase: 'write', deadline: until(timesOf().write), round: 1, totalRounds: order.length, order, factId: order[0], options: [], truthers: [], results: null, base: {}, baseStats: {}, scores: {}, stats: {} });
+  writeGame({ phase: 'write', began: Date.now(), deadline: until(timesOf().write), round: 1, totalRounds: order.length, order, factId: order[0], options: [], truthers: [], results: null, base: {}, baseStats: {}, baseBest: null, best: null, scores: {}, stats: {} });
 }
 const liesNow = () => players().filter(wrote).map(id => ({ id, text: S.P[id].lie }));
 function shuffle() {
@@ -152,12 +152,12 @@ function shuffle() {
 function score(ruled) {
   const G = S.G, votes = {}, flags = {};
   players().forEach(id => { if (voteOf(id)) votes[id] = voteOf(id); });
-  const r = H.scoreRound(G.options, votes, G.truthers || [], ruled);
-  return { results: { round: G.round, rows: r.rows, deltas: r.deltas, ruled }, scores: H.addUp(G.base, r.deltas), stats: H.addStats(G.baseStats, r.stats) };
+  const r = H.scoreRound(G.options, votes, G.truthers || [], ruled, players().filter(id => !wrote(id) && (S.P[id].joinedAt || 0) < (G.began || 0)));
+  return { results: { round: G.round, rows: r.rows, deltas: r.deltas, ruled }, scores: H.addUp(G.base, r.deltas), stats: H.addStats(G.baseStats, r.stats), best: H.bestLie(G.baseBest, G.factId, G.options, r.rows, ruled) };
 }
 function reveal() {
   if (!isHost() || S.G.phase !== 'vote') return;
-  S.G = Object.assign({}, S.G, { base: S.G.scores || {}, baseStats: S.G.stats || {} });
+  S.G = Object.assign({}, S.G, { base: S.G.scores || {}, baseStats: S.G.stats || {}, baseBest: S.G.best || null });
   writeGame(Object.assign({ phase: 'reveal' }, score([])));
 }
 // While the reveal is up, players can call a lie too close to the truth. The host re-scores when the majority changes.
@@ -201,7 +201,7 @@ function next() {
   if (G.round >= G.totalRounds) return writeGame({ phase: 'final' });
   const r = G.round + 1;
   markPlayed(G.order[r - 1]);
-  writeGame({ phase: 'write', deadline: until(timesOf().write), round: r, factId: G.order[r - 1], options: [], truthers: [], results: null });
+  writeGame({ phase: 'write', began: Date.now(), deadline: until(timesOf().write), round: r, factId: G.order[r - 1], options: [], truthers: [], results: null });
 }
 function endNow() { if (S.G.results) logRound(); writeGame({ phase: 'final' }); }
 function playAgain() { S.confirm = null; writeGame(Object.assign(freshGame(), { hostId: S.uid })); }
@@ -248,11 +248,9 @@ function nameField() {
 }
 const rosterBox = role => h('div', { class: 'roster', 'data-role': role });
 const hostBar = (label, fn) => h('div', { class: 'hostbar' }, h('button', { class: 'btn wide', 'data-role': 'hostbtn', onclick: fn, text: label }));
-function standings() {
-  const G = S.G, sc = G.scores || {}, d = (G.phase === 'reveal' && G.results && G.results.deltas) || {};
-  const ids = players().slice().sort((a, b) => (sc[b] || 0) - (sc[a] || 0));
-  return h('table', null, ids.map(id => h('tr', null, h('td', { text: nameOf(id) + (id === S.uid ? ' (you)' : '') }), h('td', { class: 'd', text: d[id] ? '+' + d[id] : '' }), h('td', { class: 'n', text: String(sc[id] || 0) }))));
-}
+const list = ids => { const n = ids.map(nameOf); return n.length < 2 ? n.join('') : n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1]; };
+const SUM = window.makeSummary({ h, R, nameOf, list, me: () => S.uid, bar: 'chips', words: { spotted: 'found the truth', knew: 'wrote the truth', close: 'picked a lie ruled too close', nothing: 'Nothing this round',
+  from: { truth: 'from finding the truth', fool: 'from fooling people' } } });
 const howTo = () => h('ol', { class: 'steps' },
   h('li', null, 'Everyone sees a strange-but-true fact with a word missing.'),
   h('li', null, 'Write a fake answer convincing enough to fool your friends. Everything is shown in capitals, so handwriting-style tells disappear.'),
@@ -360,9 +358,10 @@ function vReveal() {
     else if (o.kind === 'house') tags.push(h('span', { class: 'tag', text: 'HOUSE LIE' }));
     else tags.push(h('span', { class: 'tag', text: o.authors.map(nameOf).join(' & ') + '\'s lie' }));
     if (close) tags.push(h('span', { class: 'tag close', text: 'RULED TOO CLOSE' }));
-    let who = r.voters.length ? (o.kind === 'truth' || close ? 'Found it: ' : 'Fooled: ') + r.voters.map(nameOf).join(', ') : (o.kind === 'truth' ? 'Nobody voted for it' : 'Fooled nobody');
-    if (o.kind === 'truth' && r.writers.length) who = 'Wrote the truth: ' + r.writers.map(nameOf).join(', ') + ' · ' + who;
-    const pts = Object.keys(r.points).map(id => nameOf(id) + ' +' + r.points[id]).join(', ');
+    const got = [];
+    if (r.writers.length) got.push(SUM.src('truth', R.truthPoints, 'written by ' + list(r.writers)));
+    if (r.voters.length) got.push(o.kind === 'truth' || close ? SUM.src('truth', R.truthPoints, (r.voters.length > 1 ? 'each to ' : 'to ') + list(r.voters)) : SUM.src('fool', o.kind === 'lie' ? R.foolPoints * r.voters.length : 0, 'fooled ' + list(r.voters)));
+    if (!got.length) got.push(h('span', { class: 'src nil', text: o.kind === 'truth' ? 'Nobody found it' : 'Fooled nobody' }));
     let fl = null;
     if (o.kind === 'lie') {
       const judges = players().filter(id => !o.authors.includes(id));
@@ -373,12 +372,12 @@ function vReveal() {
         : yes ? h('div', { class: 'who', text: yes + ' of ' + judges.length + ' say it\'s too close to the truth' }) : null;
     }
     return h('div', { class: 'res' + (o.kind === 'truth' ? ' truth' : close ? ' close' : '') }, h('div', { class: 't', text: o.text }), h('div', null, tags),
-      h('div', { class: 'who' }, who, pts ? [' · ', h('span', { class: 'pts', text: pts })] : null),
+      h('div', { class: 'srcs' }, got),
       close ? h('div', { class: 'who', text: 'Its voters get the truth points; no points for fooling them.' }) : null, fl);
   };
-  const out = [h('div', { class: 'card' }, h('div', { class: 'rnd', text: 'ROUND ' + G.round + ' OF ' + G.totalRounds }), prompt(f, truth ? truth.text : f.a[0].toUpperCase()), h('div', { class: 'note', text: f.note }))];
+  const out = [h('div', { class: 'card' }, h('div', { class: 'rnd', text: 'ROUND ' + G.round + ' OF ' + G.totalRounds }), h('h3', { text: 'Scores so far' }), SUM.round(G, players())),
+    h('div', { class: 'card' }, prompt(f, truth ? truth.text : f.a[0].toUpperCase()), h('div', { class: 'note', text: f.note }))];
   out.push(h('div', { class: 'card' }, h('h3', { text: 'The reveal' }), others.map(card), truth ? card(truth) : null));
-  out.push(h('div', { class: 'card' }, h('h3', { text: 'Scores' }), standings()));
   if (isHost()) {
     const last = G.round >= G.totalRounds;
     out.push(h('div', { class: 'hostbar' }, h('button', { class: 'btn wide', onclick: next, text: last ? 'See final results' : 'Next round' }),
@@ -386,18 +385,27 @@ function vReveal() {
   }
   return out;
 }
+// The prizes. k is the statistic, art the picture (js/art.js).
+const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+const often = n => n === 1 ? 'once' : n === 2 ? 'twice' : n + ' times';
+const HONOURS = [
+  { k: 'fooled', art: 'fox', name: "Master Liar", why: "Fooled the most players", unit: n => 'fooled ' + plural(n, 'player') },
+  { k: 'found', art: 'hound', name: "Truth Hound", why: "Sniffed out the most truths", unit: n => 'found ' + plural(n, 'truth') }];
+const SHAMES = [
+  { k: 'duped', art: 'fish', name: "Hook, Line and Sinker", why: "Fell for the most lies", unit: n => 'fell for ' + (n === 1 ? '1 lie' : n + ' lies') },
+  { k: 'house', art: 'house', name: "House Guest", why: "Believed the house most", unit: n => 'believed the house ' + often(n) },
+  { k: 'ignored', art: 'squib', name: "Damp Squib", why: "Lies that fooled nobody", unit: n => (n === 1 ? '1 lie' : n + ' lies') + ' fooled nobody' },
+  { k: 'idle', art: 'cat', name: "Cat Got Your Tongue", why: "Wrote nothing at all", unit: n => 'wrote nothing ' + often(n) }];
+const openPrize = k => { S.openPrize = k; paint(); };
 function vFinal() {
-  const G = S.G, sc = G.scores || {};
-  const ids = players().slice().sort((a, b) => (sc[b] || 0) - (sc[a] || 0));
-  const top = ids.length ? sc[ids[0]] || 0 : 0, winners = ids.filter(id => (sc[id] || 0) === top);
-  const aw = H.awards(G.stats || {});
-  const times = n => n === 1 ? 'once' : n === 2 ? 'twice' : n + ' times';
-  const award = (label, a, unit) => h('div', { class: 'award' }, h('b', { text: label }), a ? nameOf(a.id) + ', ' + unit(a.value) : 'Nobody');
-  return [h('div', { class: 'card win' }, heroArt(), h('h2', { text: winners.length > 1 ? 'It\'s a tie!' : nameOf(winners[0]) + ' wins!' }),
-      h('p', { class: 'muted', text: winners.length > 1 ? winners.map(nameOf).join(' & ') + ' share the top spot on ' + top + ' points.' : 'With ' + top + ' points.' })),
-    h('div', { class: 'card' }, h('h3', { text: 'Final scores' }), standings(),
-      h('div', { class: 'awards' }, award('Master liar', aw.liar, n => 'fooled ' + n + (n === 1 ? ' player' : ' players')), award('Sharpest eye', aw.eye, n => 'found the truth ' + times(n)), award('Fell for the house', aw.house, n => times(n)))),
-    isHost() ? hostBar('Play again', playAgain) : h('div', { class: 'card' }, h('p', { class: 'muted', text: 'Waiting for ' + nameOf(G.hostId) + ' to start another game…' }))];
+  const G = S.G, sc = G.scores || {}, ids = players(), top = Math.max(0, ...ids.map(id => sc[id] || 0)), winners = ids.filter(id => (sc[id] || 0) === top);
+  const shames = SHAMES.map(p => SUM.prize(G, p, false, S.openPrize, openPrize)).filter(Boolean);
+  return [h('div', { class: 'card win' }, heroArt(), h('h2', { text: list(winners) + (winners.length > 1 ? ' tie!' : ' wins!') }), h('p', { class: 'muted', text: 'With ' + plural(top, 'point') + (winners.length > 1 ? ' each.' : '.') })),
+    h('div', { class: 'card' }, h('h3', { text: 'Final scores' }), SUM.final(G, ids)),
+    h('div', { class: 'card' }, h('h3', { text: 'Top tricksters' }), h('p', { class: 'muted small', text: 'Tap one to see who came second and third.' }), HONOURS.map(p => SUM.prize(G, p, true, S.openPrize, openPrize))),
+    shames.length ? h('div', { class: 'card' }, h('h3', { text: 'The hoodwinked' }), shames) : null,
+    G.best ? h('div', { class: 'card' }, h('h3', { text: 'Lie of the game' }), prompt(FBY[G.best.id], G.best.text), h('p', { class: 'muted', style: 'margin:8px 0 0', text: 'By ' + list(G.best.authors) + '. It fooled ' + plural(G.best.n, 'player') + '.' })) : null,
+    isHost() ? hostBar('Play again', playAgain) : h('div', { class: 'card' }, h('p', { class: 'muted', text: 'Waiting for ' + nameOf(G.hostId) + ' to start another game.' }))];
 }
 const vMessage = (title, body) => [h('div', { class: 'card' }, h('h2', { text: title }), h('p', { class: 'muted', text: body }))];
 
@@ -406,7 +414,7 @@ let lastKey = '', toastFor = '';
 function viewKey() {
   const G = S.G, p = me();
   return [S.ready, S.room, S.busy, G && G.phase, G && G.round, G && G.gid, G && G.hostId, G && (G.options || []).length, joined(),
-    p && p.lieR, p && p.lie, p && p.voteR, p && p.vote, p && p.lockR, G && G.phase === 'lobby' && JSON.stringify(G.times), p && p.closeR, p && (p.close || []).join(), S.editing, S.rounds, S.confirm, (G && G.truthers || []).join(),
+    p && p.lieR, p && p.lie, p && p.voteR, p && p.vote, p && p.lockR, G && G.phase === 'lobby' && JSON.stringify(G.times), p && p.closeR, p && (p.close || []).join(), S.openPrize, S.editing, S.rounds, S.confirm, (G && G.truthers || []).join(),
     G && G.results && (G.results.ruled || []).join(), G && G.phase === 'reveal' && JSON.stringify(players().map(id => [S.P[id].closeR, S.P[id].close])), S.notice, Object.keys(S.played).length].join('|');
 }
 function paint(force) {
@@ -421,7 +429,7 @@ function build() {
   else if (!S.G) v = vMessage('Loading the room…', '');
   else v = { lobby: vLobby, write: vWrite, vote: vVote, reveal: vReveal, final: vFinal }[S.G.phase]?.() || vHome();
   const focusId = document.activeElement && document.activeElement.id;
-  app.replaceChildren(...v); tick();
+  app.replaceChildren(...v.filter(Boolean)); tick();
   if (focusId && focusId !== 'notedraft') { const el = $(focusId); if (el) { el.focus(); if (el.setSelectionRange && el.value) el.setSelectionRange(el.value.length, el.value.length); } }
 
   const f = [];
