@@ -81,3 +81,13 @@ td.d{text-align:right;color:var(--true);font-weight:800;width:3.5em}
 .modal .card{max-width:420px;width:100%}
 footer{max-width:680px;margin:0 auto;padding:0 16px 30px;text-align:center}
 #toast{position:fixed;left:16px;right:16px;bottom:16px;max-width:640px;margin:0 auto;background:var(--card);color:var(--ink);z-index:10}
+.bar{display:flex;align-items:center;gap:12px;min-height:40px;margin-bottom:6px}.bar .rnd{margin:0}
+.more{margin-left:auto;min-height:44px;padding:0 13px;border-radius:12px;border:2px solid var(--edge);background:transparent;color:var(--ink);font-weight:800;font-size:15px;cursor:pointer}
+.card .seg{margin-bottom:14px}
+
+/* The countdown stays in the top right corner on every screen, however far you scroll */
+#timer{position:fixed;top:calc(8px + env(safe-area-inset-top));right:max(12px,calc(50vw - 318px));z-index:8;min-width:78px;padding:7px 11px;text-align:center;line-height:1;font-variant-numeric:tabular-nums;font-family:'Bowlby One',Impact,sans-serif;font-size:22px;color:#17201b;background:var(--gold);border-radius:999px;box-shadow:0 3px 10px rgba(0,0,0,.35)}
+#timer[hidden]{display:none}
+.timing .top{padding-right:104px}
+@keyframes hurry{50%{transform:scale(1.08)}}#timer.low{animation:hurry 1s infinite}
+#timer.low{background:var(--coral);color:#fff}

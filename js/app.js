@@ -36,7 +36,8 @@ function h(tag, props, ...kids) {
 /* ---------- State ---------- */
 const S = { uid: null, room: '', G: null, rev: 0, P: {}, played: {}, dict: null, ready: false, online: true,
   nick: store.get('name', ''), codeIn: '', draft: '', editing: false, lieMsg: '', oddOk: '', rounds: 6, confirm: null, toast: '', notice: '', busy: false };
-let listeners = [];
+let listeners = [], clockGap = 0;
+const now = () => Date.now() + clockGap;      // the server's clock, so every phone shows the same countdown
 
 const me = () => S.P[S.uid];
 const joined = () => !!me() && !me().left;
@@ -118,25 +119,39 @@ async function joinRoom(code) {
   } catch (e) { fail(e); }
   S.busy = false; paint(true);
 }
-const freshGame = () => ({ v: 1, gid: 'g' + Date.now().toString(36), hostId: S.uid, phase: 'lobby', round: 0, totalRounds: S.rounds, order: [], factId: null, options: [], truthers: [], results: null, base: {}, baseStats: {}, scores: {}, stats: {} });
+const freshGame = () => ({ v: 1, gid: 'g' + Date.now().toString(36), hostId: S.uid, phase: 'lobby', times: store.get('times', null) || { write: H.RULES.writeSecs, vote: H.RULES.voteSecs }, round: 0, totalRounds: S.rounds, order: [], factId: null, options: [], truthers: [], results: null, base: {}, baseStats: {}, scores: {}, stats: {} });
 
 /* ---------- Host actions ---------- */
+const R = H.RULES;
 function markPlayed(id) { S.played[id] = Date.now(); db.ref(ROOT + 'played/' + id).set(S.played[id]).catch(() => {}); }
+const until = secs => secs ? now() + secs * 1000 : null;      // no time limit: no deadline
+const mins = n => !n ? 'No limit' : n === 90 ? '1½ min' : n / 60 + ' min';
+const timesOf = () => Object.assign({ write: R.writeSecs, vote: R.voteSecs }, S.G && S.G.times);
+function setTime(k, v) { const t = Object.assign(timesOf(), { [k]: v }); store.set('times', t); writeGame({ times: t }); }
+const timeSetting = (k, label, list) => [h('h3', { text: label }), h('div', { class: 'seg', 'data-time': k }, list.map(n => { const on = timesOf()[k] === n; return h('button', { class: on ? 'on' : '', 'aria-pressed': String(on), onclick: () => setTime(k, n), text: mins(n) }); }))];
+const timeSettings = () => timeSetting('write', 'Time to write', [60, 120, 180, 0]).concat(timeSetting('vote', 'Time to vote', [60, 90, 120, 0]));
+const timeNote = () => { const t = timesOf(), say = (n, w) => n ? mins(n) + ' to ' + w : 'no time limit to ' + w; return 'You\'ll have ' + say(t.write, 'write') + ' and ' + say(t.vote, 'vote') + '.'; };
+// Each player's record says which game and round it belongs to, so nothing carries over by accident.
+const key = () => S.G.gid + ':' + S.G.round;
+const wrote = id => { const p = S.P[id]; return !!p && p.lieR === key() && !!p.lie; };
+const voteOf = id => { const p = S.P[id]; return p && p.voteR === key() && p.vote || null; };
+const isTruther = id => (S.G.truthers || []).includes(id);
+const locked = id => { const p = S.P[id]; return isTruther(id) || (!!p && p.lockR === key()); };
 function start() {
   if (!isHost()) return;
   const order = H.pickFacts(FACTS.map(f => f.id), S.played, S.rounds);
   markPlayed(order[0]);
-  writeGame({ phase: 'write', round: 1, totalRounds: order.length, order, factId: order[0], options: [], truthers: [], results: null, base: {}, baseStats: {}, scores: {}, stats: {} });
+  writeGame({ phase: 'write', deadline: until(timesOf().write), round: 1, totalRounds: order.length, order, factId: order[0], options: [], truthers: [], results: null, base: {}, baseStats: {}, scores: {}, stats: {} });
 }
-const liesNow = () => players().filter(id => S.P[id].lieR === S.G.round && S.P[id].lie).map(id => ({ id, text: S.P[id].lie }));
+const liesNow = () => players().filter(wrote).map(id => ({ id, text: S.P[id].lie }));
 function shuffle() {
   if (!isHost() || S.G.phase !== 'write') return;
   const { options, truthers } = H.buildOptions(fact(), liesNow());
-  writeGame({ phase: 'vote', options, truthers });
+  writeGame({ phase: 'vote', deadline: until(timesOf().vote), options, truthers });
 }
 function score(ruled) {
   const G = S.G, votes = {}, flags = {};
-  players().forEach(id => { const p = S.P[id]; if (p.voteR === G.round && p.vote) votes[id] = p.vote; });
+  players().forEach(id => { if (voteOf(id)) votes[id] = voteOf(id); });
   const r = H.scoreRound(G.options, votes, G.truthers || [], ruled);
   return { results: { round: G.round, rows: r.rows, deltas: r.deltas, ruled }, scores: H.addUp(G.base, r.deltas), stats: H.addStats(G.baseStats, r.stats) };
 }
@@ -154,9 +169,27 @@ function hostDuties() {
   const ruled = H.rulings(G.options, flags, players());
   if (ruled.join() !== (G.results.ruled || []).join()) writeGame(score(ruled));
 }
+const addTime = () => writeGame({ deadline: Math.max(S.G.deadline || 0, now()) + 30000 });
+// Runs twice a second. The host's phone moves the game on when everyone is in, or when time runs out.
+function tick() {
+  const G = S.G, el = $('timer');
+  const running = !!(G && S.room && G.deadline && (G.phase === 'write' || G.phase === 'vote'));
+  el.hidden = !running; document.body.classList.toggle('timing', running);
+  if (running) { const n = Math.max(0, Math.ceil((G.deadline - now()) / 1000)); el.textContent = Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0'); el.classList.toggle('low', n <= 10); }
+  if (!G || !S.room || !joined() || (G.phase !== 'write' && G.phase !== 'vote')) return;
+  const left = G.deadline ? G.deadline - now() : Infinity;
+  if (G.phase === 'write' && left <= 0 && S.timedOut !== G.deadline) { S.timedOut = G.deadline; if (!wrote(S.uid)) handInDraft(); }
+  if (!isHost()) return;
+  const ids = players();
+  if (!ids.length) return;
+  // the pause lets half-finished answers arrive from other phones first
+  if (G.phase === 'write' && (ids.every(wrote) || (left < -2500 && ids.some(wrote)))) shuffle();
+  else if (G.phase === 'vote' && (ids.every(locked) || left < -1500)) reveal();
+}
+setInterval(tick, 500);
 function logRound() {
   const G = S.G, raw = {};
-  players().forEach(id => { if (S.P[id].lieR === G.round) raw[id] = S.P[id].lie; });
+  players().forEach(id => { if (wrote(id)) raw[id] = S.P[id].lie; });
   const rec = H.roundRecord(S.room, G.gid, G.round, fact(), G.options, G.results.rows, raw, G.truthers, G.results.ruled);
   rec.players = players().length;
   db.ref(ROOT + 'answers/' + S.room + '-' + G.gid + '-r' + G.round).set(rec).catch(() => {});
@@ -168,7 +201,7 @@ function next() {
   if (G.round >= G.totalRounds) return writeGame({ phase: 'final' });
   const r = G.round + 1;
   markPlayed(G.order[r - 1]);
-  writeGame({ phase: 'write', round: r, factId: G.order[r - 1], options: [], truthers: [], results: null });
+  writeGame({ phase: 'write', deadline: until(timesOf().write), round: r, factId: G.order[r - 1], options: [], truthers: [], results: null });
 }
 function endNow() { if (S.G.results) logRound(); writeGame({ phase: 'final' }); }
 function playAgain() { S.confirm = null; writeGame(Object.assign(freshGame(), { hostId: S.uid })); }
@@ -186,13 +219,18 @@ function submitLie() {
     return dyn();
   }
   S.editing = false; S.lieMsg = ''; S.draft = ''; S.oddOk = '';
-  savePlayer({ lieR: G.round, lie: text });
+  savePlayer({ lieR: key(), lie: text });
 }
-function vote(oid) { savePlayer({ voteR: S.G.round, vote: oid }); }
+function handInDraft() {          // time's up: whatever is written goes in, with no spelling check
+  const text = S.draft.replace(/\s+/g, ' ').trim().slice(0, R.maxLie);
+  if (H.norm(text)) { S.editing = false; S.lieMsg = ''; savePlayer({ lieR: key(), lie: text }); }
+}
+function vote(oid) { savePlayer({ voteR: key(), vote: oid, lockR: null }); }
+const lockIn = () => savePlayer({ lockR: key() });
 function flag(oid) {
-  const G = S.G, key = G.round + ':' + G.gid, p = me() || {};
-  const cur = p.closeR === key ? (p.close || []) : [];
-  savePlayer({ closeR: key, close: cur.includes(oid) ? cur.filter(x => x !== oid) : cur.concat(oid) });
+  const G = S.G, k = G.round + ':' + G.gid, p = me() || {};
+  const cur = p.closeR === k ? (p.close || []) : [];
+  savePlayer({ closeR: k, close: cur.includes(oid) ? cur.filter(x => x !== oid) : cur.concat(oid) });
 }
 
 /* ---------- Pieces ---------- */
@@ -202,7 +240,7 @@ function prompt(f, fill) {
 }
 function qCard(extra) {
   const G = S.G;
-  return h('div', { class: 'card' }, h('div', { class: 'rnd', text: 'ROUND ' + G.round + ' OF ' + G.totalRounds }), prompt(fact(), extra && extra.fill), extra && extra.after);
+  return h('div', { class: 'card' }, h('div', { class: 'bar' }, h('div', { class: 'rnd', text: 'ROUND ' + G.round + ' OF ' + G.totalRounds }), isHost() && G.deadline ? h('button', { class: 'more', onclick: addTime, text: '+30s' }) : null), prompt(fact(), extra && extra.fill), extra && extra.after);
 }
 function nameField() {
   return [h('label', { for: 'nick', text: 'Your name' }),
@@ -215,12 +253,12 @@ function standings() {
   const ids = players().slice().sort((a, b) => (sc[b] || 0) - (sc[a] || 0));
   return h('table', null, ids.map(id => h('tr', null, h('td', { text: nameOf(id) + (id === S.uid ? ' (you)' : '') }), h('td', { class: 'd', text: d[id] ? '+' + d[id] : '' }), h('td', { class: 'n', text: String(sc[id] || 0) }))));
 }
-const R = H.RULES;
 const howTo = () => h('ol', { class: 'steps' },
   h('li', null, 'Everyone sees a strange-but-true fact with a word missing.'),
   h('li', null, 'Write a fake answer convincing enough to fool your friends. Everything is shown in capitals, so handwriting-style tells disappear.'),
   h('li', null, 'The house slips in a few fake answers of its own.'),
   h('li', null, 'Vote for the real one. Find the truth for ' + R.truthPoints + ' points. Get ' + R.foolPoints + ' points for every player who falls for your lie.'),
+  h('li', null, 'The host sets the time limits, and can add time during a round. The game moves on as soon as everyone is in.'),
   h('li', null, 'If you write the exact truth, you get the ' + R.truthPoints + ' points and sit out the vote.'),
   h('li', null, 'Was a lie so close to the truth it wasn\'t fair? At the reveal, call it "too close". If most players agree, its voters get the truth points and its writer gets nothing for it.'));
 
@@ -266,21 +304,21 @@ function vLobby() {
   else if (isHost()) {
     out.push(h('div', { class: 'card' }, h('h3', { text: 'Rounds' }),
       h('div', { class: 'seg' }, [4, 6, 8].map(n => h('button', { class: S.rounds === n ? 'on' : '', 'aria-pressed': String(S.rounds === n), onclick: () => { S.rounds = n; paint(true); }, text: String(n) }))),
+      timeSettings(),
       h('p', { class: 'muted small', text: 'Best with 3 to 8 players. With 2, the house adds more fakes so there\'s still plenty to choose from.' }),
       h('p', { class: 'small', text: fresh + ' of ' + FACTS.length + ' questions never played. New ones come first, then the ones played longest ago.' })));
     out.push(hostBar('Start the game', start));
-  } else out.push(h('div', { class: 'card' }, h('p', { text: 'You\'re in. Waiting for ' + nameOf(S.G.hostId) + ' to start…' })));
+  } else out.push(h('div', { class: 'card' }, h('p', { text: 'You\'re in. Waiting for ' + nameOf(S.G.hostId) + ' to start. ' + timeNote() })));
   out.push(h('div', { class: 'card' }, h('h3', { text: 'How to play' }), howTo()));
   return out;
 }
 function vWrite() {
-  const G = S.G, p = me(), done = p && p.lieR === G.round && p.lie, out = [];
+  const p = me(), done = joined() && wrote(S.uid), out = [];
   if (!joined()) {
     out.push(qCard());
     out.push(h('div', { class: 'card' }, h('p', { text: 'A game is under way. Jump in!' }), nameField(), h('div', { class: 'gap' }), h('button', { class: 'btn wide', onclick: () => joinRoom(S.room), text: 'Join the game' })));
   } else if (!done || S.editing) {
     const ta = h('textarea', { id: 'lie', maxlength: String(H.RULES.maxLie), autocapitalize: 'characters', spellcheck: 'true', placeholder: 'YOUR MOST CONVINCING FAKE…', oninput: e => { S.draft = e.target.value; } });
-    if (S.editing && !S.draft) S.draft = p.lie;
     ta.value = S.draft;
     out.push(qCard({ after: [h('label', { for: 'lie', text: 'Fill the blank with a lie' }), ta,
       h('p', { class: 'msg', 'data-role': 'liemsg', 'aria-live': 'polite' }),
@@ -288,14 +326,13 @@ function vWrite() {
       h('p', { class: 'muted small', text: 'Keep it short and natural. Answers that look like everyone else\'s are hardest to spot.' })] }));
   } else {
     out.push(qCard({ after: [h('p', { class: 'muted', text: 'Your lie is in:' }), h('p', { class: 'q', text: H.tidy(p.lie) }),
-      h('button', { class: 'btn ghost', onclick: () => { S.editing = true; S.draft = p.lie; paint(true); }, text: 'Change it' })] }));
+      h('button', { class: 'btn ghost', onclick: () => { S.editing = true; S.draft = p.lie; savePlayer({ lieR: null, lie: null }); }, text: 'Change it' })] }));
   }
   out.push(h('div', { class: 'card' }, h('h3', { text: 'Who\'s written a lie' }), rosterBox('lies')));
-  if (isHost()) out.push(hostBar('Shuffle answers', shuffle));
   return out;
 }
 function vVote() {
-  const G = S.G, p = me(), mine = p && p.voteR === G.round ? p.vote : null, out = [qCard()];
+  const G = S.G, mine = voteOf(S.uid), out = [qCard()];
   const truther = (G.truthers || []).includes(S.uid);
   if (joined() && truther) out.push(h('div', { class: 'note', text: 'Plot twist: your answer was the real one! You get ' + R.truthPoints + ' points and sit out this vote.' }));
   const opts = G.options.map(o => {
@@ -304,8 +341,9 @@ function vVote() {
       o.text, own ? h('small', { text: 'Your lie' }) : mine === o.oid ? h('small', { text: 'Your pick (tap another to change)' }) : null);
   });
   out.push(h('div', { class: 'card' }, h('h3', { text: joined() ? 'Which one is true?' : 'Join next round to vote' }), h('div', { class: 'opts' }, opts)));
-  out.push(h('div', { class: 'card' }, h('h3', { text: 'Who\'s voted' }), rosterBox('votes')));
-  if (isHost()) out.push(hostBar('Reveal the truth', reveal));
+  out.push(h('div', { class: 'card' }, h('h3', { text: 'Locked in' }), rosterBox('votes')));
+  if (joined() && !truther) out.push(h('div', { class: 'hostbar' }, h('button', { class: 'btn wide', disabled: !mine || locked(S.uid) || null, onclick: lockIn,
+    text: locked(S.uid) ? 'Locked in. Tap another to change' : mine ? 'Lock in my vote' : 'Pick the true one' })));
   return out;
 }
 function vReveal() {
@@ -353,11 +391,12 @@ function vFinal() {
   const ids = players().slice().sort((a, b) => (sc[b] || 0) - (sc[a] || 0));
   const top = ids.length ? sc[ids[0]] || 0 : 0, winners = ids.filter(id => (sc[id] || 0) === top);
   const aw = H.awards(G.stats || {});
-  const award = (label, a, unit) => h('div', { class: 'award' }, h('b', { text: label }), a ? nameOf(a.id) + ' · ' + a.value + ' ' + unit + (a.value === 1 ? '' : 's') : 'Nobody');
+  const times = n => n === 1 ? 'once' : n === 2 ? 'twice' : n + ' times';
+  const award = (label, a, unit) => h('div', { class: 'award' }, h('b', { text: label }), a ? nameOf(a.id) + ', ' + unit(a.value) : 'Nobody');
   return [h('div', { class: 'card win' }, heroArt(), h('h2', { text: winners.length > 1 ? 'It\'s a tie!' : nameOf(winners[0]) + ' wins!' }),
       h('p', { class: 'muted', text: winners.length > 1 ? winners.map(nameOf).join(' & ') + ' share the top spot on ' + top + ' points.' : 'With ' + top + ' points.' })),
     h('div', { class: 'card' }, h('h3', { text: 'Final scores' }), standings(),
-      h('div', { class: 'awards' }, award('Master liar', aw.liar, 'player fooled'), award('Sharpest eye', aw.eye, 'truth found'), award('Fell for the house', aw.house, 'time'))),
+      h('div', { class: 'awards' }, award('Master liar', aw.liar, n => 'fooled ' + n + (n === 1 ? ' player' : ' players')), award('Sharpest eye', aw.eye, n => 'found the truth ' + times(n)), award('Fell for the house', aw.house, n => times(n)))),
     isHost() ? hostBar('Play again', playAgain) : h('div', { class: 'card' }, h('p', { class: 'muted', text: 'Waiting for ' + nameOf(G.hostId) + ' to start another game…' }))];
 }
 const vMessage = (title, body) => [h('div', { class: 'card' }, h('h2', { text: title }), h('p', { class: 'muted', text: body }))];
@@ -367,7 +406,7 @@ let lastKey = '', toastFor = '';
 function viewKey() {
   const G = S.G, p = me();
   return [S.ready, S.room, S.busy, G && G.phase, G && G.round, G && G.gid, G && G.hostId, G && (G.options || []).length, joined(),
-    p && p.lieR, p && p.lie, p && p.voteR, p && p.vote, p && p.closeR, p && (p.close || []).join(), S.editing, S.rounds, S.confirm, (G && G.truthers || []).join(),
+    p && p.lieR, p && p.lie, p && p.voteR, p && p.vote, p && p.lockR, G && G.phase === 'lobby' && JSON.stringify(G.times), p && p.closeR, p && (p.close || []).join(), S.editing, S.rounds, S.confirm, (G && G.truthers || []).join(),
     G && G.results && (G.results.ruled || []).join(), G && G.phase === 'reveal' && JSON.stringify(players().map(id => [S.P[id].closeR, S.P[id].close])), S.notice, Object.keys(S.played).length].join('|');
 }
 function paint(force) {
@@ -382,7 +421,7 @@ function build() {
   else if (!S.G) v = vMessage('Loading the room…', '');
   else v = { lobby: vLobby, write: vWrite, vote: vVote, reveal: vReveal, final: vFinal }[S.G.phase]?.() || vHome();
   const focusId = document.activeElement && document.activeElement.id;
-  app.replaceChildren(...v);
+  app.replaceChildren(...v); tick();
   if (focusId && focusId !== 'notedraft') { const el = $(focusId); if (el) { el.focus(); if (el.setSelectionRange && el.value) el.setSelectionRange(el.value.length, el.value.length); } }
 
   const f = [];
@@ -395,7 +434,7 @@ function build() {
   document.querySelectorAll('.modal').forEach(m => m.remove());
   if (S.confirm) {
     const c = { new: ['Start a fresh game?', 'This ends the current game for everyone. Players stay in the room.', 'Start fresh', playAgain],
-      host: ['Take over as host?', 'Only do this if the host has left. You\'ll run the shuffle and reveal buttons from now on.', 'Take over', takeOver],
+      host: ['Take over as host?', 'Only do this if the host has left. Your phone will run the game from now on.', 'Take over', takeOver],
       leave: ['Leave this room?', 'You can come back with the code ' + S.room + '.', 'Leave', leave] }[S.confirm];
     document.body.append(h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true' }, h('div', { class: 'card' }, h('h3', { text: c[0] }), h('p', { class: 'muted', text: c[1] }),
       h('div', { class: 'row' }, h('button', { class: 'btn', onclick: c[3], text: c[2] }), h('button', { class: 'btn ghost', onclick: () => { S.confirm = null; paint(); }, text: 'Cancel' })))));
@@ -406,6 +445,7 @@ function dyn() {
   if (G && S.room && G.phase !== 'lobby' && joined()) { statusEl.hidden = false; statusEl.textContent = (!S.online ? 'Reconnecting… · ' : '') + ((G.scores && G.scores[S.uid]) || 0) + ' pts'; }
   else if (S.room && !S.online) { statusEl.hidden = false; statusEl.textContent = 'Reconnecting…'; }
   else statusEl.hidden = true;
+  if (S.online && document.body.classList.contains('timing')) statusEl.hidden = true;      // the timer takes its place
   const ids = players();
   const fill = (role, doneFn) => {
     const box = document.querySelector('[data-role="' + role + '"]'); if (!box) return;
@@ -416,13 +456,11 @@ function dyn() {
   };
   fill('lobby', null);
   if (G) {
-    fill('lies', p => p.lieR === G.round && !!p.lie);
-    fill('votes', (p, id) => (p.voteR === G.round && !!p.vote) || (G.truthers || []).includes(id));
+    fill('lies', (p, id) => wrote(id));
+    fill('votes', (p, id) => locked(id));
   }
   const btn = document.querySelector('[data-role="hostbtn"]');
   if (btn && G) {
-    if (G.phase === 'write') { const n = ids.filter(id => S.P[id].lieR === G.round && S.P[id].lie).length; btn.textContent = n < ids.length ? 'Shuffle answers (' + n + ' of ' + ids.length + ' in)' : 'Shuffle answers'; }
-    if (G.phase === 'vote') { const n = ids.filter(id => (S.P[id].voteR === G.round && S.P[id].vote) || (G.truthers || []).includes(id)).length; btn.textContent = n < ids.length ? 'Reveal the truth (' + n + ' of ' + ids.length + ' voted)' : 'Reveal the truth'; }
     if (G.phase === 'lobby') btn.disabled = ids.length < 2;
   }
   const msg = document.querySelector('[data-role="liemsg"]'); if (msg) msg.textContent = S.lieMsg;

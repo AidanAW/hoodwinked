@@ -1,6 +1,6 @@
 // Hoodwink rules. Pure functions: no Firebase, no screen. Runs in the browser and in Node for tests.
 (function (root) {
-  const RULES = { truthPoints: 3, foolPoints: 2, maxLie: 60, maxPlayers: 8 };
+  const RULES = { truthPoints: 3, foolPoints: 2, maxLie: 60, maxPlayers: 8, writeSecs: 120, voteSecs: 90 };
 
   const norm = s => String(s || '').toLowerCase().replace(/[’']/g, '').replace(/&/g, ' and ').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
   const bare = s => norm(s).replace(/^(a|an|the|some) /, '');

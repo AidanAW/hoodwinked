@@ -34,3 +34,7 @@ Data lives under `hoodwink/`. To set it up, open Realtime Database > Rules, past
 - `hoodwink/rooms/CODE`: the players and the current game. Anyone signed in who knows the code can read it, answers included, so the game trusts players not to dig.
 - `hoodwink/played`: when each question was last played, shared by all rooms.
 - `hoodwink/answers` and `hoodwink/notes`: round logs (every lie as typed, how many it fooled) and playtest notes, without names. Publicly readable, and can't be edited.
+
+## Time limits
+
+The host sets them in the lobby (default 2 minutes to write, 1½ to vote, or no limit), and they stay on that phone for next time. The countdown is pinned to the top right on every phone. The game moves on when everyone has locked in or time runs out.
