@@ -11,8 +11,8 @@ window.makeSummary = function (o) {
       const r = G.results.rows.find(y => y.oid === x.oid), fans = r.fans || [];
       if (r.writers.includes(id)) out.push({ k: 'truth', n: R.truthPoints, text: W.knew });
       if (r.voters.includes(id) && (x.kind === 'truth' || ruled.includes(x.oid))) out.push({ k: 'truth', n: R.truthPoints, text: x.kind === 'truth' ? W.spotted : W.close });
-      if (x.kind !== 'truth' && x.authors.includes(id) && !ruled.includes(x.oid)) {
-        if (r.voters.length) out.push({ k: 'fool', n: r.voters.length * R.foolPoints, text: 'fooled ' + o.list(r.voters) });
+      if (x.kind !== 'truth' && x.authors.includes(id)) {
+        if (r.voters.length && !ruled.includes(x.oid)) out.push({ k: 'fool', n: r.voters.length * R.foolPoints, text: 'fooled ' + o.list(r.voters) });
         if (fans.length) out.push({ k: 'fav', n: fans.length * R.favPoints, text: 'favourite of ' + o.list(fans) });
       }
     });

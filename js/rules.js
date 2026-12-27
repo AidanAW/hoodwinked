@@ -1,6 +1,6 @@
 // Hoodwink rules. Pure functions: no Firebase, no screen. Runs in the browser and in Node for tests.
 (function (root) {
-  const RULES = { truthPoints: 3, foolPoints: 2, maxLie: 60, maxPlayers: 8, writeSecs: 120, voteSecs: 90 };
+  const RULES = { truthPoints: 3, foolPoints: 2, favPoints: 2, maxLie: 60, maxPlayers: 8, writeSecs: 120, voteSecs: 90 };
 
   const norm = s => String(s || '').toLowerCase().replace(/[’']/g, '').replace(/&/g, ' and ').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
   const bare = s => norm(s).replace(/^(a|an|the|some) /, '');
@@ -87,16 +87,17 @@
     return out;
   }
 
-  // votes: {playerId: oid}. truthers: wrote the exact truth. ruled: oids of lies ruled too close.
+  // votes and favs: {playerId: oid}. truthers: wrote the exact truth (they score at once and only pick a favourite).
+  // ruled: oids of lies ruled too close (no points for fooling, but favourite points still count).
   // idle: players who handed nothing in. Only used for the booby prizes.
-  function scoreRound(options, votes, truthers, ruled, idle) {
+  function scoreRound(options, votes, favs, truthers, ruled, idle) {
     ruled = ruled || [];
     const by = {}; options.forEach(o => { by[o.oid] = o; });
     const deltas = {}, add = (id, n) => { deltas[id] = (deltas[id] || 0) + n; };
-    const rows = options.map(o => ({ oid: o.oid, voters: [], points: {}, writers: o.kind === 'truth' ? truthers.slice() : [] }));
+    const rows = options.map(o => ({ oid: o.oid, voters: [], fans: [], points: {}, writers: o.kind === 'truth' ? truthers.slice() : [] }));
     const row = {}; rows.forEach(r => { row[r.oid] = r; });
     const stats = {};
-    const st = (id, k) => { stats[id] = stats[id] || { fooled: 0, found: 0, house: 0, duped: 0, ignored: 0, idle: 0 }; stats[id][k]++; };
+    const st = (id, k) => { stats[id] = stats[id] || { fooled: 0, found: 0, fans: 0, house: 0, duped: 0, ignored: 0, idle: 0 }; stats[id][k]++; };
     truthers.forEach(id => { add(id, RULES.truthPoints); row[options.find(o => o.kind === 'truth').oid].points[id] = RULES.truthPoints; });
     for (const voter of Object.keys(votes)) {
       if (truthers.includes(voter)) continue;
@@ -108,7 +109,13 @@
       else st(voter, 'house');
       if (o.kind !== 'truth' && !ruled.includes(o.oid)) st(voter, 'duped');
     }
-    options.forEach(o => { if (o.kind === 'lie' && !row[o.oid].voters.length) o.authors.forEach(a => st(a, 'ignored')); });
+    for (const id of Object.keys(favs || {})) {
+      const o = by[favs[id]];
+      if (!o || o.authors.includes(id)) continue;
+      row[o.oid].fans.push(id);
+      o.authors.forEach(a => { add(a, RULES.favPoints); row[o.oid].points[a] = (row[o.oid].points[a] || 0) + RULES.favPoints; st(a, 'fans'); });
+    }
+    options.forEach(o => { if (o.kind === 'lie' && !row[o.oid].voters.length && !row[o.oid].fans.length) o.authors.forEach(a => st(a, 'ignored')); });
     (idle || []).forEach(id => st(id, 'idle'));
     return { deltas, rows, stats };
   }
@@ -141,9 +148,15 @@
   }
 
   // The lie that fooled the most people so far this game. The earlier one keeps it on a tie.
+  // The best-loved player lie of the game so far: most favourite votes, then most players fooled. The earlier one keeps it on a tie.
   function bestLie(prev, factId, options, rows, ruled) {
     let top = prev || null;
-    for (const o of options) { const n = rows.find(r => r.oid === o.oid).voters.length; if (o.kind === 'lie' && !ruled.includes(o.oid) && n > (top ? top.n : 0)) top = { id: factId, text: o.text, authors: o.authors, n }; }
+    const better = (a, b) => !b || a.n > b.n || (a.n === b.n && a.fooled > (b.fooled || 0));
+    for (const o of options) {
+      if (o.kind !== 'lie') continue;
+      const r = rows.find(x => x.oid === o.oid), c = { id: factId, text: o.text, authors: o.authors, n: r.fans.length, fooled: ruled.includes(o.oid) ? 0 : r.voters.length };
+      if (c.n + c.fooled > 0 && better(c, top)) top = c;
+    }
     return top;
   }
 
@@ -153,11 +166,11 @@
     const truth = options.find(o => o.kind === 'truth');
     return {
       room, gid, round, factId: fact.id, q: fact.q, at: Date.now(), players: Object.keys(rawById).length + 0,
-      truth: truth.text, truthPicked: (rowBy[truth.oid] || { voters: [] }).voters.length,
+      truth: truth.text, truthPicked: (rowBy[truth.oid] || { voters: [] }).voters.length, truthFavourite: ((rowBy[truth.oid] || {}).fans || []).length,
       wroteTruth: (truthers || []).map(id => rawById[id] || '').filter(Boolean),
       answers: options.filter(o => o.kind !== 'truth').map(o => ({
         kind: o.kind, shown: o.text, raw: o.authors.map(a => rawById[a] || '').filter(Boolean),
-        writers: o.authors.length, fooled: (rowBy[o.oid] || { voters: [] }).voters.length, tooClose: (ruled || []).includes(o.oid),
+        writers: o.authors.length, fooled: (rowBy[o.oid] || { voters: [] }).voters.length, favourite: ((rowBy[o.oid] || {}).fans || []).length, tooClose: (ruled || []).includes(o.oid),
       })),
     };
   }

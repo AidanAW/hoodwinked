@@ -6,9 +6,10 @@ Runs on GitHub Pages with Firebase Realtime Database (the project shared with Sk
 
 ## Rules in short
 
-- Find the truth: 3 points. Each player who falls for your lie: 2 points to you.
-- Write the exact truth (any accepted wording) and it merges with the truth: you get 3 points and sit out the vote.
-- At the reveal, anyone can call a player's lie "too close to the truth". If more than half of the players who didn't write it agree, its voters get the truth points and its writer gets nothing for it.
+- Everyone votes for the answer they think is true and for their favourite (it can be the same one; not your own).
+- Find the truth: 3 points. Each player who falls for your lie: 2 points. Each player who picks your lie as their favourite: 2 points.
+- Write the exact truth (any accepted wording) and it merges with the truth: you get 3 points and only pick a favourite.
+- At the reveal, anyone can call a player's lie "too close to the truth". If more than half of the players who didn't write it agree, its voters get the truth points and its writer gets nothing for fooling them (favourite points still count).
 - Everything is shown in capitals. The truth is shown in one of 2-3 stored wordings, and the house fakes are picked by length, both aimed at a random length within the range the players wrote (one word either side), so neither stands out.
 - Before a lie is locked in, words not in the dictionary are flagged so typos don't give anyone away. Names are fine; tap again to send.
 - New games use questions never played before, then the ones played longest ago.

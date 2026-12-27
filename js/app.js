@@ -135,8 +135,10 @@ const timeNote = () => { const t = timesOf(), say = (n, w) => n ? mins(n) + ' to
 const key = () => S.G.gid + ':' + S.G.round;
 const wrote = id => { const p = S.P[id]; return !!p && p.lieR === key() && !!p.lie; };
 const voteOf = id => { const p = S.P[id]; return p && p.voteR === key() && p.vote || null; };
+const favOf = id => { const p = S.P[id]; return p && p.favR === key() && p.fav || null; };
 const isTruther = id => (S.G.truthers || []).includes(id);
-const locked = id => { const p = S.P[id]; return isTruther(id) || (!!p && p.lockR === key()); };
+const voted = id => !!favOf(id) && (isTruther(id) || !!voteOf(id));
+const locked = id => { const p = S.P[id]; return !!p && p.lockR === key() && voted(id); };
 function start() {
   if (!isHost()) return;
   const order = H.pickFacts(FACTS.map(f => f.id), S.played, S.rounds);
@@ -150,9 +152,9 @@ function shuffle() {
   writeGame({ phase: 'vote', deadline: until(timesOf().vote), options, truthers });
 }
 function score(ruled) {
-  const G = S.G, votes = {}, flags = {};
-  players().forEach(id => { if (voteOf(id)) votes[id] = voteOf(id); });
-  const r = H.scoreRound(G.options, votes, G.truthers || [], ruled, players().filter(id => !wrote(id) && (S.P[id].joinedAt || 0) < (G.began || 0)));
+  const G = S.G, votes = {}, favs = {};
+  players().forEach(id => { if (voteOf(id)) votes[id] = voteOf(id); if (favOf(id)) favs[id] = favOf(id); });
+  const r = H.scoreRound(G.options, votes, favs, G.truthers || [], ruled, players().filter(id => !wrote(id) && (S.P[id].joinedAt || 0) < (G.began || 0)));
   return { results: { round: G.round, rows: r.rows, deltas: r.deltas, ruled }, scores: H.addUp(G.base, r.deltas), stats: H.addStats(G.baseStats, r.stats), best: H.bestLie(G.baseBest, G.factId, G.options, r.rows, ruled) };
 }
 function reveal() {
@@ -226,6 +228,7 @@ function handInDraft() {          // time's up: whatever is written goes in, wit
   if (H.norm(text)) { S.editing = false; S.lieMsg = ''; savePlayer({ lieR: key(), lie: text }); }
 }
 function vote(oid) { savePlayer({ voteR: key(), vote: oid, lockR: null }); }
+const favour = oid => savePlayer({ favR: key(), fav: oid, lockR: null });
 const lockIn = () => savePlayer({ lockR: key() });
 function flag(oid) {
   const G = S.G, k = G.round + ':' + G.gid, p = me() || {};
@@ -250,15 +253,15 @@ const rosterBox = role => h('div', { class: 'roster', 'data-role': role });
 const hostBar = (label, fn) => h('div', { class: 'hostbar' }, h('button', { class: 'btn wide', 'data-role': 'hostbtn', onclick: fn, text: label }));
 const list = ids => { const n = ids.map(nameOf); return n.length < 2 ? n.join('') : n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1]; };
 const SUM = window.makeSummary({ h, R, nameOf, list, me: () => S.uid, bar: 'chips', words: { spotted: 'found the truth', knew: 'wrote the truth', close: 'picked a lie ruled too close', nothing: 'Nothing this round',
-  from: { truth: 'from finding the truth', fool: 'from fooling people' } } });
+  from: { truth: 'from finding the truth', fool: 'from fooling people', fav: 'from favourites' } } });
 const howTo = () => h('ol', { class: 'steps' },
   h('li', null, 'Everyone sees a strange-but-true fact with a word missing.'),
   h('li', null, 'Write a fake answer convincing enough to fool your friends. Everything is shown in capitals, so handwriting-style tells disappear.'),
   h('li', null, 'The house slips in a few fake answers of its own.'),
-  h('li', null, 'Vote for the real one. Find the truth for ' + R.truthPoints + ' points. Get ' + R.foolPoints + ' points for every player who falls for your lie.'),
+  h('li', null, 'Vote for the real one, and for your favourite answer. Find the truth for ' + R.truthPoints + ' points. Get ' + R.foolPoints + ' points for every player who falls for your lie, and ' + R.favPoints + ' for every player who picks it as their favourite.'),
   h('li', null, 'The host sets the time limits, and can add time during a round. The game moves on as soon as everyone is in.'),
-  h('li', null, 'If you write the exact truth, you get the ' + R.truthPoints + ' points and sit out the vote.'),
-  h('li', null, 'Was a lie so close to the truth it wasn\'t fair? At the reveal, call it "too close". If most players agree, its voters get the truth points and its writer gets nothing for it.'));
+  h('li', null, 'If you write the exact truth, you get the ' + R.truthPoints + ' points and only pick a favourite.'),
+  h('li', null, 'Was a lie so close to the truth it wasn\'t fair? At the reveal, call it "too close". If most players agree, its voters get the truth points and its writer gets nothing for fooling them.'));
 
 /* ---------- Views ---------- */
 function heroArt() {
@@ -329,30 +332,35 @@ function vWrite() {
   out.push(h('div', { class: 'card' }, h('h3', { text: 'Who\'s written a lie' }), rosterBox('lies')));
   return out;
 }
+const icon = d => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); s.innerHTML = d; return s; };
+const tickIcon = () => icon('<path fill="none" stroke="currentColor" stroke-width="2.800" stroke-linecap="round" stroke-linejoin="round" d="M4 13l5.500 5.500L20 6"/>');
+const star = () => icon('<path fill="currentColor" d="M12 2.800l2.800 5.900 6.400.8-4.700 4.400 1.200 6.400L12 17.200l-5.700 3.100 1.200-6.400-4.700-4.400 6.400-.8z"/>');
 function vVote() {
-  const G = S.G, mine = voteOf(S.uid), out = [qCard()];
-  const truther = (G.truthers || []).includes(S.uid);
-  if (joined() && truther) out.push(h('div', { class: 'note', text: 'Plot twist: your answer was the real one! You get ' + R.truthPoints + ' points and sit out this vote.' }));
+  const G = S.G, mine = voteOf(S.uid), fav = favOf(S.uid), truther = joined() && isTruther(S.uid), out = [qCard()];
+  if (truther) out.push(h('div', { class: 'note', text: 'Plot twist: your answer was the real one! You get ' + R.truthPoints + ' points. Just pick your favourite answer.' }));
+  const pick = (o, kind, on, fn, label, ic) => h('button', { class: 'pick ' + kind + (on ? ' on' : ''), 'aria-pressed': String(on), 'aria-label': label + ': ' + o.text, onclick: () => fn(o.oid) }, ic(), label);
   const opts = G.options.map(o => {
     const own = o.authors.includes(S.uid);
-    return h('button', { class: 'opt' + (mine === o.oid ? ' sel' : ''), disabled: own || !joined() || truther || null, 'aria-pressed': String(mine === o.oid), onclick: () => vote(o.oid) },
-      o.text, own ? h('small', { text: 'Your lie' }) : mine === o.oid ? h('small', { text: 'Your pick (tap another to change)' }) : null);
+    return h('div', { class: 'choice' + (mine === o.oid ? ' real' : ''), 'data-oid': o.oid }, h('div', { class: 't', text: o.text }),
+      own ? h('p', { class: 'own', text: 'Your lie' }) : !joined() ? null
+        : h('div', { class: 'picks', style: truther ? 'grid-template-columns:1fr' : null }, truther ? null : pick(o, 'real', mine === o.oid, vote, 'True', tickIcon), pick(o, 'fav', fav === o.oid, favour, 'Favourite', star)));
   });
-  out.push(h('div', { class: 'card' }, h('h3', { text: joined() ? 'Which one is true?' : 'Join next round to vote' }), h('div', { class: 'opts' }, opts)));
+  out.push(h('div', { class: 'card' }, h('h3', { text: !joined() ? 'Join next round to vote' : truther ? 'Pick your favourite' : 'Which is true? And which do you like best?' }),
+    joined() && !truther ? h('p', { class: 'muted small', text: 'They can be the same one. Your favourite earns its writer ' + R.favPoints + ' points.' }) : null, h('div', { class: 'opts' }, opts)));
   out.push(h('div', { class: 'card' }, h('h3', { text: 'Locked in' }), rosterBox('votes')));
-  if (joined() && !truther) out.push(h('div', { class: 'hostbar' }, h('button', { class: 'btn wide', disabled: !mine || locked(S.uid) || null, onclick: lockIn,
-    text: locked(S.uid) ? 'Locked in. Tap another to change' : mine ? 'Lock in my vote' : 'Pick the true one' })));
+  if (joined()) out.push(h('div', { class: 'hostbar' }, h('button', { class: 'btn wide', disabled: !voted(S.uid) || locked(S.uid) || null, onclick: lockIn,
+    text: locked(S.uid) ? 'Locked in. Tap a choice to change it' : voted(S.uid) ? 'Lock in my votes' : truther ? 'Pick your favourite' : 'Pick the true one and a favourite' })));
   return out;
 }
 function vReveal() {
   const G = S.G, f = fact(), res = G.results || { rows: [], ruled: [] }, ruled = res.ruled || [];
   const rowBy = {}; res.rows.forEach(r => { rowBy[r.oid] = r; });
   const truth = G.options.find(o => o.kind === 'truth');
-  const n = o => rowBy[o.oid] ? rowBy[o.oid].voters.length : 0;
+  const n = o => rowBy[o.oid] ? rowBy[o.oid].voters.length + (rowBy[o.oid].fans || []).length : 0;
   const others = G.options.filter(o => o.kind !== 'truth').sort((a, b) => n(b) - n(a));
   const key = G.round + ':' + G.gid, myFlags = me() && me().closeR === key ? (me().close || []) : [];
   const card = o => {
-    const r = rowBy[o.oid] || { voters: [], points: {}, writers: [] }, close = ruled.includes(o.oid);
+    const r = rowBy[o.oid] || { voters: [], fans: [], points: {}, writers: [] }, close = ruled.includes(o.oid), fans = r.fans || [];
     const tags = [];
     if (o.kind === 'truth') tags.push(h('span', { class: 'tag true', text: 'THE TRUTH' }));
     else if (o.kind === 'house') tags.push(h('span', { class: 'tag', text: 'HOUSE LIE' }));
@@ -361,6 +369,7 @@ function vReveal() {
     const got = [];
     if (r.writers.length) got.push(SUM.src('truth', R.truthPoints, 'written by ' + list(r.writers)));
     if (r.voters.length) got.push(o.kind === 'truth' || close ? SUM.src('truth', R.truthPoints, (r.voters.length > 1 ? 'each to ' : 'to ') + list(r.voters)) : SUM.src('fool', o.kind === 'lie' ? R.foolPoints * r.voters.length : 0, 'fooled ' + list(r.voters)));
+    if (fans.length) got.push(SUM.src('fav', o.kind === 'lie' ? R.favPoints * fans.length : 0, 'favourite of ' + list(fans)));
     if (!got.length) got.push(h('span', { class: 'src nil', text: o.kind === 'truth' ? 'Nobody found it' : 'Fooled nobody' }));
     let fl = null;
     if (o.kind === 'lie') {
@@ -373,7 +382,7 @@ function vReveal() {
     }
     return h('div', { class: 'res' + (o.kind === 'truth' ? ' truth' : close ? ' close' : '') }, h('div', { class: 't', text: o.text }), h('div', null, tags),
       h('div', { class: 'srcs' }, got),
-      close ? h('div', { class: 'who', text: 'Its voters get the truth points; no points for fooling them.' }) : null, fl);
+      close ? h('div', { class: 'who', text: 'Its voters get the truth points; no points for fooling them. Favourite points still count.' }) : null, fl);
   };
   const out = [h('div', { class: 'card' }, h('div', { class: 'rnd', text: 'ROUND ' + G.round + ' OF ' + G.totalRounds }), h('h3', { text: 'Scores so far' }), SUM.round(G, players())),
     h('div', { class: 'card' }, prompt(f, truth ? truth.text : f.a[0].toUpperCase()), h('div', { class: 'note', text: f.note }))];
@@ -390,11 +399,12 @@ const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
 const often = n => n === 1 ? 'once' : n === 2 ? 'twice' : n + ' times';
 const HONOURS = [
   { k: 'fooled', art: 'fox', name: "Master Liar", why: "Fooled the most players", unit: n => 'fooled ' + plural(n, 'player') },
-  { k: 'found', art: 'hound', name: "Truth Hound", why: "Sniffed out the most truths", unit: n => 'found ' + plural(n, 'truth') }];
+  { k: 'found', art: 'hound', name: "Truth Hound", why: "Sniffed out the most truths", unit: n => 'found ' + plural(n, 'truth') },
+  { k: 'fans', art: 'peacock', name: "Crowd Pleaser", why: "Won the most favourite votes", unit: n => plural(n, 'favourite vote') }];
 const SHAMES = [
   { k: 'duped', art: 'fish', name: "Hook, Line and Sinker", why: "Fell for the most lies", unit: n => 'fell for ' + (n === 1 ? '1 lie' : n + ' lies') },
   { k: 'house', art: 'house', name: "House Guest", why: "Believed the house most", unit: n => 'believed the house ' + often(n) },
-  { k: 'ignored', art: 'squib', name: "Damp Squib", why: "Lies that fooled nobody", unit: n => (n === 1 ? '1 lie' : n + ' lies') + ' fooled nobody' },
+  { k: 'ignored', art: 'squib', name: "Damp Squib", why: "Lies that fooled nobody and nobody liked best", unit: n => (n === 1 ? '1 lie' : n + ' lies') + ' fooled and charmed nobody' },
   { k: 'idle', art: 'cat', name: "Cat Got Your Tongue", why: "Wrote nothing at all", unit: n => 'wrote nothing ' + often(n) }];
 const openPrize = k => { S.openPrize = k; paint(); };
 function vFinal() {
@@ -404,7 +414,7 @@ function vFinal() {
     h('div', { class: 'card' }, h('h3', { text: 'Final scores' }), SUM.final(G, ids)),
     h('div', { class: 'card' }, h('h3', { text: 'Top tricksters' }), h('p', { class: 'muted small', text: 'Tap one to see who came second and third.' }), HONOURS.map(p => SUM.prize(G, p, true, S.openPrize, openPrize))),
     shames.length ? h('div', { class: 'card' }, h('h3', { text: 'The hoodwinked' }), shames) : null,
-    G.best ? h('div', { class: 'card' }, h('h3', { text: 'Lie of the game' }), prompt(FBY[G.best.id], G.best.text), h('p', { class: 'muted', style: 'margin:8px 0 0', text: 'By ' + list(G.best.authors) + '. It fooled ' + plural(G.best.n, 'player') + '.' })) : null,
+    G.best ? h('div', { class: 'card' }, h('h3', { text: 'Lie of the game' }), prompt(FBY[G.best.id], G.best.text), h('p', { class: 'muted', style: 'margin:8px 0 0', text: 'The best-loved lie, by ' + list(G.best.authors) + ': ' + (G.best.n ? plural(G.best.n, 'favourite vote') : 'no favourite votes') + (G.best.fooled ? ', and it fooled ' + plural(G.best.fooled, 'player') : '') + '.' })) : null,
     isHost() ? hostBar('Play again', playAgain) : h('div', { class: 'card' }, h('p', { class: 'muted', text: 'Waiting for ' + nameOf(G.hostId) + ' to start another game.' }))];
 }
 const vMessage = (title, body) => [h('div', { class: 'card' }, h('h2', { text: title }), h('p', { class: 'muted', text: body }))];
@@ -414,7 +424,7 @@ let lastKey = '', toastFor = '';
 function viewKey() {
   const G = S.G, p = me();
   return [S.ready, S.room, S.busy, G && G.phase, G && G.round, G && G.gid, G && G.hostId, G && (G.options || []).length, joined(),
-    p && p.lieR, p && p.lie, p && p.voteR, p && p.vote, p && p.lockR, G && G.phase === 'lobby' && JSON.stringify(G.times), p && p.closeR, p && (p.close || []).join(), S.openPrize, S.editing, S.rounds, S.confirm, (G && G.truthers || []).join(),
+    p && p.lieR, p && p.lie, p && p.voteR, p && p.vote, p && p.favR, p && p.fav, p && p.lockR, G && G.phase === 'lobby' && JSON.stringify(G.times), p && p.closeR, p && (p.close || []).join(), S.openPrize, S.editing, S.rounds, S.confirm, (G && G.truthers || []).join(),
     G && G.results && (G.results.ruled || []).join(), G && G.phase === 'reveal' && JSON.stringify(players().map(id => [S.P[id].closeR, S.P[id].close])), S.notice, Object.keys(S.played).length].join('|');
 }
 function paint(force) {

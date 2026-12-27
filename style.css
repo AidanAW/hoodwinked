@@ -50,6 +50,15 @@ input:focus-visible,textarea:focus-visible,button:focus-visible{outline:3px soli
 .opt.sel{border-color:var(--coral);background:color-mix(in srgb,var(--coral) 12%,transparent)}
 .opt[disabled]{opacity:.5;cursor:default}
 .opt small{display:block;font-size:13px;color:var(--muted);font-weight:600;letter-spacing:0}
+.choice{border:2px solid var(--edge);border-radius:14px;padding:12px 14px}
+.choice.real{border-color:var(--coral)}
+.choice .t{font-size:17px;font-weight:800;letter-spacing:.02em}
+.choice .own{margin:6px 0 0;font-size:13px;font-weight:700;color:var(--muted)}
+.picks{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.pick{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:6px 10px;border-radius:10px;border:2px solid var(--edge);background:transparent;color:var(--ink);font-weight:800;font-size:15px;cursor:pointer}
+.pick svg{width:18px;height:18px;flex:none}
+.pick.real.on{border-color:var(--coral);background:var(--coral);color:#fff}
+.pick.fav.on{border-color:var(--src-fav);background:var(--src-fav);color:#2b2200}
 .roster{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .chip{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:var(--plaus);font-weight:600;font-size:14px}
 .chip.done{background:color-mix(in srgb,var(--gold) 45%,var(--plaus))}
@@ -86,7 +95,7 @@ footer{max-width:680px;margin:0 auto;padding:0 16px 30px;text-align:center}
 @keyframes hurry{50%{transform:scale(1.08)}}#timer.low{animation:hurry 1s infinite}
 #timer.low{background:var(--coral);color:#fff}
 
-:root{--src-truth:#2fa36b;--src-fool:#ff5d3a;--src-old:light-dark(#b9c7bf,#5a7166);--line:var(--edge);--prize:transparent;--round:14px;--accent:light-dark(#c33a1b,#ff8a6e);--head:'Bowlby One',Impact,sans-serif;--plain:Figtree,system-ui,sans-serif;--soft-ink:var(--muted)}
+:root{--src-truth:#2fa36b;--src-fool:#ff5d3a;--src-fav:#ffc93c;--src-old:light-dark(#b9c7bf,#5a7166);--line:var(--edge);--prize:transparent;--round:14px;--accent:light-dark(#c33a1b,#ff8a6e);--head:'Bowlby One',Impact,sans-serif;--plain:Figtree,system-ui,sans-serif;--soft-ink:var(--muted)}
 /* Scoreboard and prizes (js/summary.js) */
 .trow{padding:9px 0 10px;border-top:1px solid var(--line)}.trow:first-child{border-top:0}
 .thead{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:20px}.thead b{font-size:25px;font-variant-numeric:tabular-nums}
