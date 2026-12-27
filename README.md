@@ -7,7 +7,7 @@ Runs on GitHub Pages with Firebase Realtime Database (the project shared with Sk
 ## Rules in short
 
 - Everyone votes for the answer they think is true and for their favourite (it can be the same one; not your own).
-- Find the truth: 3 points. Each player who falls for your lie: 2 points. Each player who picks your lie as their favourite: 2 points.
+- Find the truth: 3 points. Each player who falls for your lie: 3 points. Each player who picks your lie as their favourite: 2 points.
 - Write the exact truth (any accepted wording) and it merges with the truth: you get 3 points and only pick a favourite.
 - At the reveal, anyone can call a player's lie "too close to the truth". If more than half of the players who didn't write it agree, its voters get the truth points and its writer gets nothing for fooling them (favourite points still count).
 - With 5 or more players there are no house fakes (unless merged or missing lies leave fewer than 5 answers).

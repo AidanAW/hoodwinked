@@ -65,7 +65,7 @@ with sync_playwright() as pw:
     A.click(sel(cal, 'fav')); C.click(sel(tru, 'real')); C.click(sel(alx, 'fav')); B.click(sel(cal, 'fav')); W(300)
     A.screenshot(path='/tmp/w_vote.png', full_page=True); A.click('text=Lock in my votes'); C.click('text=Lock in my votes'); W(1100)
     ok('waits for Bea to lock in her favourite', G()['phase'] == 'vote'); B.click('text=Lock in my votes'); W(1100); ok('reveals by itself', G()['phase'] == 'reveal')
-    g = G(); ok('scores: Bea 3, Cal 2 fooled + 3 truth + 4 favourites, Alex 2 favourite', g['scores'] == {'uBea': 3, 'uCal': 9, 'uAlex': 2})
+    g = G(); ok('scores: Bea 3, Cal 3 fooled + 3 truth + 4 favourites, Alex 2 favourite', g['scores'] == {'uBea': 3, 'uCal': 10, 'uAlex': 2})
     tot = lambda p: p.evaluate("[...document.querySelectorAll('.trow')].map(r=>[r.dataset.id,+r.querySelector('.thead b').textContent,[...r.querySelectorAll('.src b')].reduce((a,b)=>a+(+b.textContent||0),0)])")
     ok('every new point is explained', all(got == G()['results']['deltas'].get(i, 0) and t == G()['scores'].get(i, 0) for i, t, got in tot(A)) and len(tot(A)) == 3)
     A.click(f'.res:has-text("{cal["text"]}") .flag'); W(500)
