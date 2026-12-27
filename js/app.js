@@ -148,7 +148,7 @@ function start() {
 const liesNow = () => players().filter(wrote).map(id => ({ id, text: S.P[id].lie }));
 function shuffle() {
   if (!isHost() || S.G.phase !== 'write') return;
-  const { options, truthers } = H.buildOptions(fact(), liesNow());
+  const { options, truthers } = H.buildOptions(fact(), liesNow(), Math.random, players().length);
   writeGame({ phase: 'vote', deadline: until(timesOf().vote), options, truthers });
 }
 function score(ruled) {
@@ -257,7 +257,7 @@ const SUM = window.makeSummary({ h, R, nameOf, list, me: () => S.uid, bar: 'chip
 const howTo = () => h('ol', { class: 'steps' },
   h('li', null, 'Everyone sees a strange-but-true fact with a word missing.'),
   h('li', null, 'Write a fake answer convincing enough to fool your friends. Everything is shown in capitals, so handwriting-style tells disappear.'),
-  h('li', null, 'The house slips in a few fake answers of its own.'),
+  h('li', null, 'With fewer than 5 players, the house slips in a few fake answers of its own.'),
   h('li', null, 'Vote for the real one, and for your favourite answer. Find the truth for ' + R.truthPoints + ' points. Get ' + R.foolPoints + ' points for every player who falls for your lie, and ' + R.favPoints + ' for every player who picks it as their favourite.'),
   h('li', null, 'The host sets the time limits, and can add time during a round. The game moves on as soon as everyone is in.'),
   h('li', null, 'If you write the exact truth, you get the ' + R.truthPoints + ' points and only pick a favourite.'),
@@ -306,7 +306,7 @@ function vLobby() {
     out.push(h('div', { class: 'card' }, h('h3', { text: 'Rounds' }),
       h('div', { class: 'seg' }, [4, 6, 8].map(n => h('button', { class: S.rounds === n ? 'on' : '', 'aria-pressed': String(S.rounds === n), onclick: () => { S.rounds = n; paint(true); }, text: String(n) }))),
       timeSettings(),
-      h('p', { class: 'muted small', text: 'Best with 3 to 8 players. With 2, the house adds more fakes so there\'s still plenty to choose from.' }),
+      h('p', { class: 'muted small', text: 'Best with 3 to 8 players. With fewer than 5, the house slips in fake answers of its own; with 5 or more, every lie is a player\'s.' }),
       h('p', { class: 'small', text: fresh + ' of ' + FACTS.length + ' questions never played. New ones come first, then the ones played longest ago.' })));
     out.push(hostBar('Start the game', start));
   } else out.push(h('div', { class: 'card' }, h('p', { text: 'You\'re in. Waiting for ' + nameOf(S.G.hostId) + ' to start. ' + timeNote() })));

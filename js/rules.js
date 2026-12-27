@@ -50,10 +50,11 @@
   }
 
   // How many house fakes to add, by number of different player lies.
-  const houseCount = nLies => nLies <= 1 ? 3 : nLies === 2 ? 2 : 1;
+  // With 5 or more players there are no house fakes, unless missing or merged lies leave fewer than 5 answers.
+  const houseCount = (nLies, nPlayers) => nPlayers >= 5 ? Math.max(0, 4 - nLies) : nLies <= 1 ? 3 : nLies === 2 ? 2 : 1;
 
   // lies: [{id, text}] from players. Returns the answers to vote on, and who wrote the exact truth.
-  function buildOptions(fact, lies, rand) {
+  function buildOptions(fact, lies, rand, nPlayers) {
     rand = rand || Math.random;
     const truthers = [], groups = [];
     for (const l of lies) {
@@ -67,7 +68,7 @@
     const options = [{ kind: 'truth', text: tidy(pickByLength(fact.a, range, rand)), authors: [] }];
     groups.forEach(g => options.push({ kind: 'lie', text: g.text, authors: g.authors }));
     let pool = fact.fakes.filter(f => !options.some(o => similar(o.text, f)) && ![...fact.a, ...(fact.ok || [])].some(t => similar(t, f)));
-    for (let i = houseCount(groups.length); i > 0 && pool.length; i--) {
+    for (let i = houseCount(groups.length, nPlayers || lies.length); i > 0 && pool.length; i--) {
       const pick = pickByLength(pool, range, rand);
       options.push({ kind: 'house', text: tidy(pick), authors: [] });
       pool = pool.filter(f => f !== pick && !similar(f, pick));
