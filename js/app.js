@@ -40,10 +40,12 @@ let listeners = [], clockGap = 0;
 const now = () => Date.now() + clockGap;      // the server's clock, so every phone shows the same countdown
 
 const me = () => S.P[S.uid];
-const joined = () => !!me() && !me().left;
+// The host can remove people from the lobby. G.removed holds the joinedAt of the visit that was ended, so joining again undoes it.
+const removed = id => !!S.P[id] && !!S.G && (S.G.removed || {})[id] === (S.P[id].joinedAt || 0);
+const joined = () => !!me() && !me().left && !removed(S.uid);
 const isHost = () => !!(S.G && S.G.hostId === S.uid);
 const nameOf = id => (S.P[id] && S.P[id].name) || 'Someone';
-const players = () => Object.keys(S.P).filter(id => !S.P[id].left).sort((a, b) => (S.P[a].joinedAt || 0) - (S.P[b].joinedAt || 0));
+const players = () => Object.keys(S.P).filter(id => !S.P[id].left && !removed(id)).sort((a, b) => (S.P[a].joinedAt || 0) - (S.P[b].joinedAt || 0));
 const fact = () => S.G && FBY[S.G.factId];
 const cleanName = v => String(v || '').trim().slice(0, 16);
 const newCode = () => Array.from({ length: 4 }, () => 'BCDFGHJKLMNPQRSTVWXZ'[Math.random() * 20 | 0]).join('');
@@ -112,8 +114,9 @@ async function joinRoom(code) {
     else {
       S.room = code;
       const mine = (await roomRef('players/' + S.uid).get()).val();
+      const g = (await roomRef('game').get()).val(), ended = !!mine && !!g && (JSON.parse(g.json).removed || {})[S.uid] === (mine.joinedAt || 0);      // removed by the host, and now back
       S.P = mine ? { [S.uid]: mine } : {};
-      await savePlayer({ name: cleanName(S.nick), left: null, joinedAt: mine && !mine.left ? mine.joinedAt : Date.now() });
+      await savePlayer({ name: cleanName(S.nick), left: null, joinedAt: mine && !mine.left && !ended ? mine.joinedAt : Date.now() });
       watch(code);
     }
   } catch (e) { fail(e); }
@@ -207,6 +210,10 @@ function next() {
 }
 function endNow() { if (S.G.results) logRound(); writeGame({ phase: 'final' }); }
 function playAgain() { S.confirm = null; writeGame(Object.assign(freshGame(), { hostId: S.uid })); }
+function remove(id) {
+  if (S.P[id].online !== false && !confirm('Remove ' + nameOf(id) + '? They can join again with the code.')) return;
+  writeGame({ removed: Object.assign({}, S.G.removed, { [id]: S.P[id].joinedAt || 0 }) });
+}
 function takeOver() { S.confirm = null; writeGame({ hostId: S.uid }); }
 
 /* ---------- Player actions ---------- */
@@ -301,7 +308,7 @@ function vLobby() {
   const out = [h('div', { class: 'card' }, h('h2', { text: 'Room' }), h('div', { class: 'code', text: S.room }),
     h('p', { class: 'muted', text: 'Friends can join with this code or the link.' }), shareButton(),
     h('h3', { style: 'margin-top:16px', text: 'Players' }), rosterBox('lobby'))];
-  if (!joined()) out.push(h('div', { class: 'card' }, nameField(), h('div', { class: 'gap' }), h('button', { class: 'btn wide', onclick: () => joinRoom(S.room), text: 'Join the game' })));
+  if (!joined()) out.push(h('div', { class: 'card' }, removed(S.uid) ? h('p', { text: 'The host removed you from the lobby. You can join again.' }) : null, nameField(), h('div', { class: 'gap' }), h('button', { class: 'btn wide', onclick: () => joinRoom(S.room), text: 'Join the game' })));
   else if (isHost()) {
     out.push(h('div', { class: 'card' }, h('h3', { text: 'Rounds' }),
       h('div', { class: 'seg' }, [4, 6, 8].map(n => h('button', { class: S.rounds === n ? 'on' : '', 'aria-pressed': String(S.rounds === n), onclick: () => { S.rounds = n; paint(true); }, text: String(n) }))),
@@ -469,7 +476,7 @@ function dyn() {
     const box = document.querySelector('[data-role="' + role + '"]'); if (!box) return;
     box.replaceChildren(...ids.map(id => {
       const d = doneFn ? doneFn(S.P[id], id) : false;
-      return h('span', { class: 'chip' + (d ? ' done' : '') + (S.P[id].online === false ? ' away' : '') }, doneFn ? (d ? '✓ ' : '… ') : '', nameOf(id), G && id === G.hostId ? h('b', { text: ' · host' }) : null);
+      return h('span', { class: 'chip' + (d ? ' done' : '') + (S.P[id].online === false ? ' away' : '') }, doneFn ? (d ? '✓ ' : '… ') : '', nameOf(id), G && id === G.hostId ? h('b', { text: ' · host' }) : null, role === 'lobby' && isHost() && id !== S.uid ? h('button', { type: 'button', class: 'rm', 'aria-label': 'Remove ' + nameOf(id), onclick: () => remove(id), text: '×' }) : null);
     }));
   };
   fill('lobby', null);
